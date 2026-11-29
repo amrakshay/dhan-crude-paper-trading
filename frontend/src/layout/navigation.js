@@ -14,6 +14,7 @@ import NightsStayIcon from '@mui/icons-material/NightsStay';
 import HubIcon from '@mui/icons-material/Hub';
 import EventAvailableIcon from '@mui/icons-material/EventAvailable';
 import CompressIcon from '@mui/icons-material/Compress';
+import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import CandlestickChartIcon from '@mui/icons-material/CandlestickChart';
 
 /**
@@ -49,6 +50,8 @@ export const navigationItems = [
   { path: '/swing', label: 'Swing Momentum', icon: AutoModeIcon },
   { path: '/btst', label: 'BTST Overnight', icon: NightsStayIcon },
   { path: '/vcp', label: 'VCP Swing', icon: CompressIcon },
+  // Copies the real Dhan account's NIFTY option fills (Zen) into paper.
+  { path: '/mirror', label: 'Zen Credit Spread', icon: ContentCopyIcon },
   { path: '/users', label: 'Users', icon: GroupIcon },
   { path: '/strategies', label: 'Strategies & Features', icon: TuneIcon },
   // Anything this application authenticates to and calls over the network.

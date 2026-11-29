@@ -95,8 +95,13 @@ def test_the_crude_module_ships_off_and_still_owns_crude_contracts():
     assert registry.require(CRUDE).enabled_by_default is False
     assert registry.for_instrument("MCX_COMM", "CRUDEOIL").key == CRUDE
     # NIFTY's options belong to the NSE Options Trader since 2026-11-24, not
-    # to crude: a contract is owned by the module that describes it.
-    assert registry.for_instrument("NSE_FNO", "NIFTY").key == "nse-options-trader"
+    # to crude: a contract is owned by the module that describes it. Since
+    # 2026-11-29 the Zen mirror claims them too, so no single owner is
+    # returned and an order must name its strategy (or its portfolio must).
+    assert registry.for_instrument("NSE_FNO", "NIFTY") is None
+    assert {one.key for one in registry.strategies_for_instrument("NSE_FNO", "NIFTY")} == {
+        "nse-options-trader", "nse-dhan-mirror",
+    }
     assert registry.for_instrument("NSE_FNO", "USDINR") is None
     # Same underlying on another segment is not the same instrument.
     assert registry.for_instrument("NSE_FNO", "CRUDEOIL") is None

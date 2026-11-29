@@ -82,6 +82,24 @@ Python: the backend never fetches it, the display link is built in the browser,
 and a host on that list which is never contacted would weaken what the list
 says.
 
+On 2026-11-29 the application gained its first READ OF THE ACCOUNT ITSELF,
+for the Zen mirror (`nse-dhan-mirror`, `DHAN_MIRROR_PLAN.md`): it copies the
+operator's real NIFTY option fills into paper and measures the gap. Two exact
+URLs, both receive-only, both named in
+`src/market/services/dhan_order_update_client.py` and nowhere else:
+`wss://api-order-update.dhan.co` (Dhan's order-update stream -- the client
+sends ONE message, the login, and then only receives) and
+`https://api.dhan.co/v2/trades` (today's trade book, read once per reconnect;
+on that exact URL Dhan documents GET and nothing else). The safety suite pins
+both: one `send`, and it is the login; no `post`/`put`/`delete`/`request`.
+
+What was deliberately NOT allowlisted, and must never be: `/v2/orders` (the
+order book is the same URL as PLACING an order) and `/v2/positions` (the same
+URL as `DELETE` "Exit All Positions", which squares off the whole account at
+market). Reading positions would have been more convenient -- it is the
+reason the mirror has to be started flat and track his position itself -- and
+that convenience is not worth a URL whose other verb liquidates the account.
+
 **Consequences for naming.** Local order operations are deliberately called
 `submit_paper_order` and `cancel_paper_order`, never `place_order` /
 `cancel_order`. Those names are banned outright so a genuine broker call can
@@ -613,6 +631,11 @@ backend/src/vcp/                   NSE VCP Swing: the detector (a verbatim copy 
                                    golden test), nightly scan, morning orders, stop
 backend/scripts/vcp_bootstrap_scan.py   one-off memory replay; run before enabling VCP
 frontend/src/pages/VcpSwingPage.jsx            its six tabs
+backend/src/mirror/                Zen Credit Spread (Dhan mirror): the engine
+                                   that copies a real fill, the stream task, the page
+backend/src/market/services/dhan_order_update_client.py   the ONLY module
+                                   reading the account (order stream + trade book)
+frontend/src/pages/ZenMirrorPage.jsx           its three tabs
 backend/src/ipo/                   the IPO dashboard: the GMP source, the
                                    three tabs, the actions and its own clock
 backend/src/ipo/services/ipo_source_client.py   the ONLY module naming

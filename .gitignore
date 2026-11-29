@@ -232,7 +232,7 @@ backend/data/
 *.sqlite3
 
 # Node / frontend build output
-node_modules/
+node_modules
 frontend/dist/
 frontend/.vite/
 npm-debug.log*

@@ -146,7 +146,13 @@ class OrderService:
            already carries the strategy it was opened under, which is the only
            correct answer -- a close must land under the same strategy as its
            open or the two halves of a round trip end up in different books.
-        4. **Several claim it and nobody said.** REFUSED. Returning the
+        4. **Several claim it and the PORTFOLIO runs exactly one of them.**
+           Added 2026-11-29 with the Zen mirror, the second strategy to claim
+           NIFTY options. The portfolio's attached strategies are the caller
+           saying which, the same way the portfolio picker already scopes
+           everything else -- not a guess: a portfolio that runs both is still
+           refused below.
+        5. **Several claim it and nobody said.** REFUSED. Returning the
            alphabetically first would silently put the trade under the wrong
            rate card, the wrong arming switch and the wrong journal, and
            nothing downstream would ever notice.
@@ -194,6 +200,18 @@ class OrderService:
                     (one for one in matches if one.key == position.strategy_key),
                     matches[0],
                 )
+
+        if portfolio_id is not None:
+            from src.portfolios.database.db_operations.portfolio_repository import (
+                PortfolioRepository,
+            )
+
+            running = set(
+                await PortfolioRepository(self.orders.session).strategies_for(int(portfolio_id))
+            )
+            attached = [one for one in matches if one.key in running]
+            if len(attached) == 1:
+                return attached[0]
 
         raise OrderValidationError(
             f"{instrument.trading_symbol} is traded by more than one strategy "

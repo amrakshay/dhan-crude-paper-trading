@@ -42,6 +42,8 @@ os.environ.setdefault("DHAN_SYNTHETIC_FEED", "true")
 os.environ["OPTIONS_SPAN_REFRESH_ENABLED"] = "false"
 # The risk desk acts on its own; tests drive `run_once` directly instead.
 os.environ["OPTIONS_RMS_ENABLED"] = "false"
+# The Zen mirror reads the REAL account's fills; a test run must never connect.
+os.environ["MIRROR_STREAM_TASK_ENABLED"] = "false"
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_TEST_DB_PATH}"
 
 # ---------------------------------------------------------------------------

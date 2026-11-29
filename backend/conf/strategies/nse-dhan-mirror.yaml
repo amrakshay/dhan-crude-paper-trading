@@ -1,0 +1,77 @@
+# Zen Credit Spread (Dhan mirror) -- see DHAN_MIRROR_PLAN.md at the repo root.
+#
+# Copies the operator's REAL NIFTY option fills, read from Dhan's Live Order
+# Update stream, into a paper portfolio at the same moment and the same lots,
+# and journals how far paper lands from real. Only Zen (a Dhan Algos credit
+# spread) trades NIFTY options in that account, so everything copied IS Zen;
+# the key stays generic so a later algo is a second portfolio, not a rename.
+#
+# ENABLED connects the stream and journals every fill. ARMED also places the
+# paper copies. Ships off.
+key: "nse-dhan-mirror"
+label: "Zen Credit Spread (mirror)"
+description: >-
+  Copies your real NIFTY option fills from Dhan (Zen) into paper, same lots,
+  same moment, and shows how far paper lands from real.
+enabled_by_default: false
+
+underlying:
+  symbol: "NSEFNO"
+  exchange_segment: "NSE_FNO"
+  exchange_segment_code: 2
+  exchange_id: "NSE"
+
+# The SAME ingestion rule as nse-options-trader's index options, which is what
+# lets two strategies claim NIFTY (InstrumentSet.ingestion_signature).
+instrument_sets:
+  - instrument_type: "OPTIDX"
+    exchange_segment: "NSE_FNO"
+    exchange_segment_code: 2
+    symbols: ["NIFTY"]
+    lot_size_source: "master"
+    max_days_to_expiry: 70
+    role: "index_options"
+
+contract_specs:
+  tick_size_divisor: 100
+
+market_hours:
+  timezone: "Asia/Kolkata"
+  open: "09:15"
+  close: "15:30"
+  trading_days: [0, 1, 2, 3, 4]
+
+subscription:
+  kind: "positions"
+
+greeks:
+  expiries_to_poll: 0
+
+charges:
+  rate_card: "nse-equity-options"
+
+# SPAN, so the options risk desk treats a copied position exactly as it treats
+# one in the Options Trader: Intraday square-off at 15:25, MTM-loss rule,
+# shortfall square-off, expiry settlement -- what Dhan's own RMS does.
+margin:
+  model: "nse_span"
+  card: "nse-span"
+
+capabilities:
+  - "trade-notes"
+  - "pnl-reports"
+
+automation:
+  armed_by_default: false
+  # Zen trades a few lots; this is headroom, not a target.
+  max_lots_per_order: 50
+
+options:
+  index_underlyings:
+    NIFTY: 13
+
+mirror:
+  # How long to wait for a live book on a contract the feed was not carrying.
+  book_wait_seconds: 4
+  # Only these underlyings are copied (decision 2 of the plan).
+  underlyings: ["NIFTY"]
