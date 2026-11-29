@@ -385,6 +385,11 @@ async def lifespan(app: FastAPI):
         from src.options.services.risk_desk import get_risk_desk
 
         await get_risk_desk().start()
+        # The Zen mirror's stream. Started unconditionally; it connects to
+        # Dhan only while nse-dhan-mirror is enabled.
+        from src.mirror.services.mirror_stream import get_mirror_stream
+
+        await get_mirror_stream().start()
     except Exception:
         logger.exception(
             "IPO scheduler failed to start; the daily GMP refresh and the "
@@ -417,6 +422,9 @@ async def lifespan(app: FastAPI):
         from src.options.services.risk_desk import shutdown_risk_desk
 
         await shutdown_risk_desk()
+        from src.mirror.services.mirror_stream import shutdown_mirror_stream
+
+        await shutdown_mirror_stream()
         await shutdown_alert_watcher()
         await shutdown_alert_dispatcher()
         await shutdown_token_refresh_monitor()
@@ -557,6 +565,7 @@ async def health_check() -> JSONResponse:
 from src.auth import auth_main_router  # noqa: E402
 from src.btst import btst_main_router  # noqa: E402
 from src.vcp import vcp_main_router  # noqa: E402
+from src.mirror import mirror_main_router  # noqa: E402
 from src.instruments import instruments_main_router  # noqa: E402
 from src.ipo import ipo_main_router  # noqa: E402
 from src.options_trader import options_trader_main_router  # noqa: E402
@@ -594,6 +603,7 @@ app.include_router(settings_main_router, prefix="/api")
 app.include_router(swing_main_router, prefix="/api")
 app.include_router(btst_main_router, prefix="/api")
 app.include_router(vcp_main_router, prefix="/api")
+app.include_router(mirror_main_router, prefix="/api")
 app.include_router(users_main_router, prefix="/api")
 app.include_router(market_ws_router)   # /ws/market -- not under /api
 

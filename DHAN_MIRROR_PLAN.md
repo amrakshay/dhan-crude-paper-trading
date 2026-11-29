@@ -4,7 +4,7 @@ Copy the operator's REAL NIFTY option fills into a paper portfolio, at the
 same moment and the same lots, and measure how far paper lands from real.
 Strategy key `nse-dhan-mirror`. Ships OFF.
 
-Status: **plan, nothing built.** Decisions marked DECISION NEEDED block the build.
+Status: **built 2026-11-29 on `feature/dhan-mirror`, ships OFF.** D1 = A, D2 = A, label "Zen Credit Spread". See section 11 for what was verified and what was not.
 
 ---
 
@@ -33,9 +33,10 @@ The point is the MEASUREMENT. Paper does not copy his price; it earns its own.
 | 5 | Mirror exits by lots; if he is flat and paper still holds, close at once. |
 | 6 | App down → a late ENTRY is recorded missed, not copied; exits always caught up. |
 | 7 | Positions held before the feature starts are ignored. |
-| 8 | Portfolio "Dhan Mirror", **₹2,00,000**; a refusal for funds is journalled and the comparison continues. |
+| 8 | Portfolio "Zen Credit Spread", **₹2,00,000**; a refusal for funds is journalled and the comparison continues. |
 | 9 | Strategy `nse-dhan-mirror`, enable + arm, ships OFF. |
 | 10 | A page: per-trade comparison and totals. |
+| 11 | Only Zen (Dhan Algos) trades NIFTY options in his account, so everything copied IS Zen. Label "Zen Credit Spread" on the page and portfolio; the key stays `nse-dhan-mirror` so a later algo is a second portfolio, not a rename. `AlgoId` / `AlgoOrdNo` are journalled so a Zen-only filter can be added if a manual trade ever appears. |
 
 ## 3. What Dhan's documentation says (read 2026-11-29, docs export of 2026-11-25)
 
@@ -76,7 +77,7 @@ Fields used: `OrderNo`, `ExchOrderNo`, `SecurityId`, `Symbol`, `TxnType` (B/S),
 | `/v2/trades` (exact) | **GET only** — "all trades for the current trading day" | see D1 |
 | `/v2/trades/{order-id}`, `/v2/trades/{from}/{to}/{page}` | GET | not needed |
 
-## 4. DECISIONS NEEDED
+## 4. Decisions (settled 2026-11-29: A and A)
 
 **D1 — Catching up after downtime.** The stream does not replay. A fill made
 while this app is down (restart, laptop asleep, network) is invisible, so
@@ -214,3 +215,36 @@ estimate; his actual Dhan contract note may differ.
 
 BANKNIFTY / other indices, futures, stock options, copying his price, copying
 pending orders, backfilling a missed entry, reading his funds or positions.
+
+## 11. As built (2026-11-29)
+
+**Deviations from the plan above.**
+- The ATM strike window is NOT pre-pinned. A contract not already on the feed
+  is pinned when his fill arrives and the copy waits (bounded,
+  `mirror.book_wait_seconds`, 4 s) for a book. Contracts paper already holds
+  are always on the feed, so exits never wait. The delay this costs is what
+  the page's Delay column measures; pre-pinning is the fix if it proves large.
+- `mirror_stream_state` was not created: stream status is process-scoped and
+  in memory (the page says so); the journal is the durable record.
+- Order resolution: NIFTY options are now claimed by two strategies, so a
+  portfolio that runs exactly one of them decides (`OrderService._resolve_strategy`
+  case 4). The mirror always names its own key.
+- On (re)connect the trade book is read even on the first connect of the day,
+  so today's earlier fills become known: entries are journalled MISSED, exits
+  copied or NOTHING_HELD. This makes his tracked position correct for
+  contracts opened earlier TODAY; earlier days remain unknown (D2).
+
+**Verified, 2026-11-29 (a Sunday), on a copy of the live database (port 24612):**
+- The stream accepts the login with the live token and stays CONNECTED; Dhan
+  sends NO reply to the login (0 messages) -- silence is the normal state.
+- `GET /v2/trades` answers 200 with the live token (no trades on a Sunday).
+- The page renders; enable without arm shows the stream connected.
+
+**Not yet verified (needs a market day and a real Zen fill, unarmed first):**
+- The shape of a real fill message: status casing, the partial-fill status,
+  `Segment` letter, `Source`/`AlgoId` values for a Dhan Algos order.
+- The trade book's top-level shape on a day with trades (list vs `{"data": [...]}`;
+  both are handled).
+- Whether Dhan drops an idle order-update socket after a long silence (the task
+  reconnects with backoff and re-reads the trade book either way).
+- Paper fill delay in practice.

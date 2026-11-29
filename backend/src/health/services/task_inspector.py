@@ -62,6 +62,10 @@ TASK_DESCRIPTIONS = {
         "The options risk desk: Intraday square-off at 15:25, the MTM-loss "
         "rule and margin shortfalls, on every SPAN-margined option position"
     ),
+    "dhan-order-update": (
+        "Holds Dhan's order-update stream open while the Zen mirror is on, and "
+        "copies each real NIFTY option fill into paper"
+    ),
     "telegram-commands": (
         "Long-polls Telegram for commands, authorised by resolving the sender "
         "to an application user"
@@ -226,6 +230,12 @@ def expected_task_names(*, is_synthetic: bool, feed_running: bool) -> Set[str]:
     # to surface real ones.
     if config_utils.get_property_value_boolean("ipo.scheduler_enabled", True):
         expected.add("ipo-scheduler")
+
+    # The Zen mirror's stream task. Started once and kept running; it CONNECTS
+    # only while the strategy is on, but the task itself is expected whenever
+    # it is switched on in configuration, the same shape as the IPO clock.
+    if config_utils.get_property_value_boolean("mirror.stream_task_enabled", True):
+        expected.add("dhan-order-update")
 
     # The command poller is different: it is expected whenever the TASK is
     # allowed to exist, not whenever commands are configured. It starts, reads

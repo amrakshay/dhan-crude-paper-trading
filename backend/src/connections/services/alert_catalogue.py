@@ -75,6 +75,8 @@ EVENT_APP_STARTED = "app-started"
 # The options risk desk: one event name for its three rules, the rule being
 # part of the dedupe key (src/options/services/risk_desk.py).
 EVENT_OPTIONS_RMS = "options-rms"
+# The Dhan mirror: a real fill the paper copy could not follow.
+EVENT_MIRROR_COPY = "mirror-copy"
 # The IPO dashboard's own two. Neither is `strategy_scoped`: no strategy owns
 # an IPO, and `alerts.strategy_key` stays NULL on both.
 EVENT_IPO_CLOSING_REMINDER = "ipo-closing-reminder"
@@ -86,6 +88,7 @@ EVENT_IPO_SOURCE_UNREACHABLE = "ipo-source-unreachable"
 STRATEGY_SWING = "nse-swing-momentum"
 STRATEGY_BTST = "nse-btst-overnight"
 STRATEGY_OPTIONS_TRADER = "nse-options-trader"
+STRATEGY_DHAN_MIRROR = "nse-dhan-mirror"
 
 
 
@@ -433,6 +436,30 @@ RULES: Tuple[AlertRule, ...] = (
             "CRITICAL when an exit was refused or found no depth; the desk "
             "retries it a minute later rather than every pass."
         ),
+    ),
+    AlertRule(
+        key=EVENT_MIRROR_COPY,
+        title="The Zen mirror could not follow a real fill",
+        trigger=(
+            "A real NIFTY option fill arrived from Dhan and the paper copy was "
+            "REFUSED (funds, limits, no book to fill against), was MISSED (an "
+            "entry seen only in the trade book after a gap in the stream), or "
+            "paper held more than the real account and was squared to it."
+        ),
+        why=(
+            "The mirror exists to measure how close paper lands to real. A fill "
+            "it could not follow is a hole in that measurement, and an exit it "
+            "could not follow is a paper position the real account no longer "
+            "has."
+        ),
+        severity=SEVERITY_WARNING,
+        category=CATEGORY_STRATEGY,
+        kind=KIND_HEALTH,
+        dedupe_prefix=_health(EVENT_MIRROR_COPY),
+        strategy_scoped=True,
+        strategy_keys=(STRATEGY_DHAN_MIRROR,),
+        collapsing="One message per journalled fill leg; never repeated.",
+        caveat="Fills that copied normally raise the ordinary Bought / Sold alerts instead.",
     ),
     # --- trades -----------------------------------------------------------
     AlertRule(

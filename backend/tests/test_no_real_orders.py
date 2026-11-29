@@ -64,6 +64,17 @@ ALLOWED_DHAN_URLS = {
     # list, so this application cannot authenticate as the user, only extend a
     # session the user started.
     "https://api.dhan.co/v2/RenewToken",                         # token renewal
+    # The operator's OWN fills, for the Dhan mirror (nse-dhan-mirror,
+    # DHAN_MIRROR_PLAN.md), decided 2026-11-29. The second non-market-data
+    # entry, and the first that READS the account. Both are receive-only:
+    # the stream accepts one login message and then only pushes, and on the
+    # exact trade-book URL Dhan documents GET and nothing else. What is
+    # deliberately NOT here: /v2/orders (same URL as placing an order) and
+    # /v2/positions (same URL as DELETE "Exit All Positions" at market).
+    # src/market/services/dhan_order_update_client.py is the only module
+    # allowed to name either, and the tests below pin what it can send.
+    "wss://api-order-update.dhan.co",                            # own order updates
+    "https://api.dhan.co/v2/trades",                             # own trade book, GET
 }
 
 # ANY dhan.co host, not a list of the three we happened to think of.
@@ -396,3 +407,75 @@ def test_scanner_covers_a_meaningful_number_of_files():
     """If the walk breaks, every test above passes vacuously."""
     scanned = list(_iter_source_files(BACKEND_ROOT, (".py",)))
     assert len(scanned) >= 10, f"Only {len(scanned)} python files scanned; walk is broken"
+
+
+# --- The Dhan mirror's account read (2026-11-29) ----------------------------
+
+ORDER_UPDATE_CLIENT = BACKEND_ROOT / "src" / "market" / "services" / "dhan_order_update_client.py"
+ACCOUNT_READ_URLS = {"wss://api-order-update.dhan.co", "https://api.dhan.co/v2/trades"}
+
+
+def test_only_the_order_update_client_may_name_the_account_read_urls():
+    """One module, so "what can this read from my account" is one file."""
+    naming = set()
+    for path in _iter_source_files(BACKEND_ROOT / "src", (".py",)):
+        for _lineno, literal in _python_string_literals(path):
+            if any(url in literal for url in ACCOUNT_READ_URLS) or "api-order-update" in literal:
+                naming.add(path.name)
+    assert naming == {"dhan_order_update_client.py"}, (
+        f"the account-read URLs must be named in dhan_order_update_client.py "
+        f"alone, found in {sorted(naming)}"
+    )
+
+
+def _calls(tree: ast.AST):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            yield node
+
+
+def test_the_order_update_client_sends_exactly_one_message_and_it_is_the_login():
+    """A receive-only stream: the login goes out, nothing else ever does."""
+    tree = ast.parse(ORDER_UPDATE_CLIENT.read_text(encoding="utf-8"))
+    sends = [call for call in _calls(tree) if call.func.attr == "send"]
+    assert len(sends) == 1, f"expected one send(), found {len(sends)}"
+    sent = ast.unparse(sends[0].args[0])
+    assert sent == "json.dumps(login_message(client_id, token))", sent
+
+    from src.market.services.dhan_order_update_client import login_message
+
+    message = login_message("1000000001", "jwt")
+    assert set(message) == {"LoginReq", "UserType"}
+    assert set(message["LoginReq"]) == {"MsgCode", "ClientId", "Token"}
+    assert message["UserType"] == "SELF"
+
+
+def test_the_order_update_client_makes_only_get_requests():
+    """No POST, PUT, PATCH or DELETE, and no generic request() a method could hide in."""
+    tree = ast.parse(ORDER_UPDATE_CLIENT.read_text(encoding="utf-8"))
+    methods = {call.func.attr for call in _calls(tree)}
+    for forbidden in ("post", "put", "patch", "delete", "request", "stream", "build_request"):
+        assert forbidden not in methods, f"dhan_order_update_client.py calls .{forbidden}()"
+    assert "get" in methods
+
+
+def test_the_account_read_never_reaches_orders_or_positions():
+    """The two URLs that share an address with a trading action stay unreachable."""
+    for url in ("https://api.dhan.co/v2/orders", "https://api.dhan.co/v2/positions",
+                "https://api.dhan.co/v2/positions/convert", "https://api.dhan.co/v2/killswitch"):
+        assert url not in ALLOWED_DHAN_URLS, f"{url} must never be allowlisted"
+    source = ORDER_UPDATE_CLIENT.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    docstring_nodes = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            body = getattr(node, "body", [])
+            if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+                docstring_nodes.add(id(body[0].value))
+    literals = [
+        n.value for n in ast.walk(tree)
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docstring_nodes
+    ]
+    for literal in literals:
+        for word in ("/orders", "/positions", "/funds", "/holdings", "/killswitch"):
+            assert word not in literal, f"{literal!r} names {word}"

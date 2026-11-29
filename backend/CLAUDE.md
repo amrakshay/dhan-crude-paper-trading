@@ -1026,6 +1026,12 @@ fails with a name saying why if one of them regresses.
   claim it and this CLOSES a position, so the position answers; several claim
   it and nobody said, which is REFUSED. Root `CLAUDE.md` section 3a has the
   reasoning.
+- **Since 2026-11-29 a PORTFOLIO can decide too.** The Zen mirror made NIFTY
+  options the second shared instrument. When several strategies claim it and
+  nobody named one, a portfolio that runs exactly ONE of them answers -- the
+  portfolio picker already scopes everything else that way. A portfolio
+  running both is still refused. This is what kept the Options Trader's own
+  generic-order path working unchanged.
 - **`InstrumentSet.ingestion_signature()` is what makes sharing safe.** It is
   everything that changes the resulting `instruments` row and nothing that does
   not -- `symbols` and `from_universe` decide WHICH rows are claimed, not what

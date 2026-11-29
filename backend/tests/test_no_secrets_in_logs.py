@@ -1431,3 +1431,53 @@ async def test_the_other_btst_reads_carry_no_secret_either(auth_client):
             value = os.environ.get(name)
             if value and len(value) >= 9:
                 assert value not in response.text, f"{name} reached {path}"
+
+
+async def test_the_mirror_stream_never_logs_or_serves_the_token(
+    auth_client, captured_logs, monkeypatch
+):
+    """The Zen mirror sends the token inside its login MESSAGE.
+
+    It is deliberately NOT registered with the redactor here, so a log line
+    carrying it would show it. The fake server takes the login and drops the
+    connection, which walks the stream through connect, catch-up and the
+    lost-connection warning -- every line it writes on the unhappy path.
+    """
+    import asyncio
+
+    from websockets.asyncio.server import serve
+
+    from src.market.services import dhan_order_update_client as client
+    from src.mirror.services.mirror_stream import MirrorStream
+
+    token = _sentinel_token()
+    monkeypatch.setattr(client, "credentials", lambda: (SENTINEL_CLIENT_ID, token))
+
+    async def no_trade_book(url=None):
+        raise client.OrderUpdateUnavailable("Trade book returned HTTP 500.")
+
+    monkeypatch.setattr(client, "fetch_todays_fills", no_trade_book)
+    monkeypatch.setattr("src.config_utils.get_property_value_boolean",
+                        lambda key, default=None: False if key == "market_feed.synthetic_feed"
+                        else (True if default is None else default))
+
+    async def drop_after_login(socket):
+        async for _raw in socket:
+            await socket.close()
+            return
+
+    async with serve(drop_after_login, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        stream = MirrorStream(url=f"ws://127.0.0.1:{port}")
+        await stream.start()
+        await asyncio.sleep(2.5)
+        await stream.stop()
+
+    signature = token.rsplit(".", 1)[-1]
+    walked = [line for line in captured_logs.lines if "mirror" in line.lower()]
+    assert any("lost" in line for line in walked), "the unhappy path was not exercised"
+    for line in captured_logs.lines:
+        assert token not in line and signature not in line, line
+    overview = await auth_client.get("/api/mirror/overview")
+    assert overview.status_code == 200
+    assert token not in overview.text and signature not in overview.text

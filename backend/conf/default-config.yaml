@@ -425,3 +425,10 @@ options:
   # times are in the margin card (conf/margins/nse-span.yaml, risk_desk).
   rms_enabled: "${OPTIONS_RMS_ENABLED:true}"
   rms_interval_seconds: 5
+
+# The Zen mirror (nse-dhan-mirror, DHAN_MIRROR_PLAN.md): the task that holds
+# Dhan's order-update stream. It connects only while the strategy is enabled;
+# this switch removes the task altogether (tests force it off, so a test run
+# can never open a connection to the real account).
+mirror:
+  stream_task_enabled: "${MIRROR_STREAM_TASK_ENABLED:true}"
