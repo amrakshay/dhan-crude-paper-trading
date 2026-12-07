@@ -28,6 +28,7 @@ LEG_EXIT = "EXIT"
 # mirror_fills.source
 SOURCE_STREAM = "STREAM"
 SOURCE_TRADE_BOOK = "TRADE_BOOK"
+SOURCE_EXPIRY = "EXPIRY"      # not a fill: his position settled at expiry
 
 # mirror_fills.outcome
 OUTCOME_COPIED = "COPIED"              # paper filled the whole leg
@@ -39,11 +40,12 @@ OUTCOME_NO_PORTFOLIO = "NO_PORTFOLIO"  # armed, but no portfolio runs the strate
 OUTCOME_NOTHING_HELD = "NOTHING_HELD"  # an exit, and paper held nothing to sell
 OUTCOME_IGNORED = "IGNORED"            # not copyable (uneven lots, unknown product)
 OUTCOME_SAFETY_CLOSE = "SAFETY_CLOSE"  # paper held more than he does: closed
+OUTCOME_EXPIRED = "EXPIRED"            # his contract expired: settled, no trade
 
 OUTCOMES = (
     OUTCOME_COPIED, OUTCOME_PARTIAL, OUTCOME_REFUSED, OUTCOME_MISSED,
     OUTCOME_NOT_ARMED, OUTCOME_NO_PORTFOLIO, OUTCOME_NOTHING_HELD,
-    OUTCOME_IGNORED, OUTCOME_SAFETY_CLOSE,
+    OUTCOME_IGNORED, OUTCOME_SAFETY_CLOSE, OUTCOME_EXPIRED,
 )
 
 

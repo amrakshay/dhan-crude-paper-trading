@@ -32,6 +32,7 @@ from src.mirror.database.db_models.mirror_models import (
     LEG_ENTRY,
     LEG_EXIT,
     OUTCOME_COPIED,
+    OUTCOME_EXPIRED,
     OUTCOME_IGNORED,
     OUTCOME_MISSED,
     OUTCOME_NO_PORTFOLIO,
@@ -40,6 +41,7 @@ from src.mirror.database.db_models.mirror_models import (
     OUTCOME_PARTIAL,
     OUTCOME_REFUSED,
     OUTCOME_SAFETY_CLOSE,
+    SOURCE_EXPIRY,
     SOURCE_TRADE_BOOK,
     MirrorDhanOrder,
     MirrorFill,
@@ -407,6 +409,61 @@ class MirrorEngine:
         else:
             fill.outcome, fill.reason = OUTCOME_COPIED, "Copied."
         await self.session.commit()
+
+    # --- his contracts that expired with no trade --------------------------------
+    async def expire_tracked(self, now, price_provider=None) -> List[MirrorFill]:
+        """Close his tracked positions whose contracts have expired.
+
+        An option held to expiry is settled by the exchange, not traded, so no
+        fill ever arrives to take it off his book -- without this the page
+        would show a dead contract as open for ever. Valued exactly as the
+        options risk desk settles PAPER (`expiry_service`): intrinsic value
+        against the underlying's OFFICIAL close, due after the margin card's
+        `settle_after` on expiry day. When that close is not published yet it
+        WAITS and tries on the next pass, never guesses.
+        """
+        from datetime import datetime, time as dtime
+
+        from src.core.time_utils import IST
+        from src.options.services.expiry_service import dhan_closing_price, intrinsic
+        from src.options.services.option_margin_service import card_for
+
+        provider = price_provider or dhan_closing_price
+        settle_after = card_for(self.key).settle_after
+        definition = self._definition()
+        scrips = (definition.module_section("options").get("index_underlyings") if definition else None) or {}
+        settled: List[MirrorFill] = []
+        for position in await self.repo.list_positions(self.key, open_only=True):
+            instrument = await self._instruments().get_by_security_id(position.security_id)
+            expiry = instrument.expiry_date if instrument is not None else None
+            if expiry is None or not instrument.option_type:
+                continue
+            if not (expiry < now.date() or (expiry == now.date() and now.time() >= settle_after)):
+                continue
+            close = await provider(instrument.underlying_symbol, "OPTIDX", expiry,
+                                   scrips.get(instrument.underlying_symbol))
+            if close is None:
+                continue
+            value = Decimal(str(intrinsic(instrument.option_type, float(instrument.strike_price), float(close))))
+            value = value.quantize(Decimal("0.05"))
+            net = int(position.net_quantity)
+            side = "SELL" if net > 0 else "BUY"
+            [leg] = apply_to_position(position, side, abs(net), value)
+            fill = MirrorFill(
+                strategy_key=self.key, portfolio_id=None, dhan_order_no="EXPIRY",
+                security_id=position.security_id, trading_symbol=position.trading_symbol,
+                side=side, leg=LEG_EXIT, quantity=abs(net), his_price=value,
+                his_time=_naive_utc(datetime.combine(expiry, dtime(15, 30), tzinfo=IST)),
+                received_at=utc_now(), source=SOURCE_EXPIRY, his_position_after=0,
+                his_realized_pnl=leg.realized, outcome=OUTCOME_EXPIRED,
+                reason=(f"Expired {expiry.isoformat()}; settled at intrinsic {value} against "
+                        f"{instrument.underlying_symbol}'s official close {close}."),
+            )
+            self.repo.add(fill)
+            settled.append(fill)
+        if settled:
+            await self.session.commit()
+        return settled
 
     # --- decision 5: paper never holds what he does not --------------------------
     async def square_to_him(self, portfolios) -> List[MirrorFill]:

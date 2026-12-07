@@ -516,3 +516,70 @@ async def test_the_stream_reconnects_when_the_token_is_renewed(mirror, monkeypat
         await stream.stop()
     assert logins[:2] == ["token-one", "token-two"]
     assert stream.token_reconnects >= 1
+
+
+# --- 6. his contracts that expire with no trade ---------------------------------
+
+EXPIRED_PE = "71050"
+
+
+async def _seed_expired_spread(expiry):
+    session = get_session_factory()()
+    try:
+        row = _row(EXPIRED_PE, 25650, "PE")
+        row["expiry_date"] = expiry
+        await InstrumentRepository(session).upsert_many([row])
+        session.add(MirrorPosition(strategy_key=KEY, security_id=EXPIRED_PE,
+                                   trading_symbol="NIFTY 25650 PUT", net_quantity=-65,
+                                   average_price=Decimal("134.05"), realized_pnl=Decimal("0")))
+        await session.commit()
+    finally:
+        await session.close()
+
+
+async def test_his_expired_short_put_is_settled_at_intrinsic_from_the_official_close(mirror):
+    expiry = ist_today() - timedelta(days=1)
+    await _seed_expired_spread(expiry)
+    asked = []
+
+    async def close(symbol, kind, day, scrip):
+        asked.append((symbol, kind, day, scrip))
+        return 25600.0                       # 50 points under the 25650 strike
+
+    async with session_scope() as session:
+        [fill] = await MirrorEngine(session).expire_tracked(
+            datetime.combine(ist_today(), datetime.min.time()).replace(hour=10, tzinfo=IST), close)
+    assert asked == [("NIFTY", "OPTIDX", expiry, 13)]
+    assert (fill.outcome, fill.side, fill.leg, fill.quantity) == ("EXPIRED", "BUY", "EXIT", 65)
+    assert Decimal(fill.his_price) == Decimal("50.00")
+    # Short at 134.05, settled at 50: (134.05 - 50) x 65.
+    assert Decimal(fill.his_realized_pnl) == Decimal("5463.25")
+    async with session_scope() as session:
+        his = await session.get(MirrorPosition, 1) or (await session.execute(
+            select(MirrorPosition).where(MirrorPosition.security_id == EXPIRED_PE))).scalars().one()
+        assert his.net_quantity == 0
+
+
+async def test_settlement_waits_for_the_official_close_and_never_guesses(mirror):
+    await _seed_expired_spread(ist_today() - timedelta(days=1))
+
+    async def unpublished(symbol, kind, day, scrip):
+        return None
+
+    async with session_scope() as session:
+        assert await MirrorEngine(session).expire_tracked(
+            datetime.now(IST), unpublished) == []
+        his = (await session.execute(select(MirrorPosition).where(
+            MirrorPosition.security_id == EXPIRED_PE))).scalars().one()
+        assert his.net_quantity == -65, "still open until the close is known"
+
+
+async def test_nothing_settles_on_expiry_day_before_settlement_time(mirror):
+    await _seed_expired_spread(ist_today())
+
+    async def close(symbol, kind, day, scrip):
+        raise AssertionError("must not even ask for a close before settle_after")
+
+    async with session_scope() as session:
+        at_noon = datetime.combine(ist_today(), datetime.min.time()).replace(hour=12, tzinfo=IST)
+        assert await MirrorEngine(session).expire_tracked(at_noon, close) == []

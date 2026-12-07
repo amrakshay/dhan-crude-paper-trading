@@ -37,6 +37,7 @@ STRATEGY_KEY = "nse-dhan-mirror"
 IDLE_RECHECK_SECONDS = 5.0
 BACKOFF_INITIAL = 1.0
 BACKOFF_MAX = 30.0
+EXPIRY_CHECK_SECONDS = 60.0
 
 
 def task_enabled() -> bool:
@@ -186,7 +187,12 @@ class MirrorStream:
             self._set("CONNECTED")
             await self.ensure_instruments()
             await self.reconcile(cutoff=connected_at)
+            await self.expire_tracked()
+            last_expiry_check = asyncio.get_running_loop().time()
             while not consumer.done():
+                if asyncio.get_running_loop().time() - last_expiry_check >= EXPIRY_CHECK_SECONDS:
+                    last_expiry_check = asyncio.get_running_loop().time()
+                    await self.expire_tracked()
                 if self._stopping or not self.wanted():
                     self._set("IDLE", "strategy switched off")
                     return
@@ -221,6 +227,23 @@ class MirrorStream:
             logger.info("Mirror handled Dhan order %s (%s): %s", state.order_no, source,
                         ", ".join(f"{f.leg} {f.outcome}" for f in fills))
         return len(fills)
+
+    async def expire_tracked(self) -> int:
+        """Settle his expired contracts (MirrorEngine.expire_tracked)."""
+        from src.core.time_utils import ist_now
+        from src.database.session import session_scope
+        from src.mirror.services.mirror_engine import MirrorEngine
+
+        async with self._lock:
+            try:
+                async with session_scope() as session:
+                    settled = await MirrorEngine(session).expire_tracked(ist_now())
+            except Exception:  # noqa: BLE001 - retried on the next pass
+                logger.exception("Mirror could not settle expired contracts")
+                return 0
+        for fill in settled:
+            logger.info("Mirror settled his expired %s: %s", fill.trading_symbol, fill.reason)
+        return len(settled)
 
     async def tracking_since(self) -> Optional[date]:
         """The IST date the mirror was switched on: what it is responsible for.

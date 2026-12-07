@@ -44,7 +44,7 @@ const TABS = [
 ];
 
 const TONES = {
-  COPIED: 'done', SAFETY_CLOSE: 'done',
+  COPIED: 'done', SAFETY_CLOSE: 'done', EXPIRED: 'done',
   PARTIAL: 'pending', NOT_ARMED: 'neutral', IGNORED: 'neutral', NOTHING_HELD: 'neutral',
   NO_PORTFOLIO: 'problem', REFUSED: 'problem', MISSED: 'problem', PENDING: 'pending',
   CONNECTED: 'done', CONNECTING: 'pending', RECONNECTING: 'problem', AUTH_REFUSED: 'problem',
@@ -61,6 +61,7 @@ const OUTCOME_HELP = {
   NOTHING_HELD: 'His exit, and paper held nothing to sell.',
   IGNORED: 'Not copyable: uneven lots or a product other than Intraday / Carry-forward.',
   SAFETY_CLOSE: 'Paper held more than he does, so the difference was closed.',
+  EXPIRED: 'His contract expired with no trade: settled at intrinsic value from the official close.',
 };
 
 const money = (value) => (value === null || value === undefined ? '—' : `₹${formatPrice(value)}`);
@@ -226,7 +227,7 @@ function FillsTab({ fills }) {
                 {formatIstDateTime(fill.hisTime || fill.receivedAt)}
                 {fill.source !== 'STREAM' ? (
                   <Typography variant="caption" color="text.secondary" display="block">
-                    {fill.source === 'TRADE_BOOK' ? 'from trade book' : 'safety'}
+                    {{ TRADE_BOOK: 'from trade history', EXPIRY: 'expiry settlement' }[fill.source] || 'safety'}
                   </Typography>
                 ) : null}
               </TableCell>

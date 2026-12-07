@@ -277,3 +277,11 @@ nothing. Three causes, all found on the live instance:
 Verified read-only against the live account before deploying: the history
 returns ISO `exchangeTime` values ("2026-12-04T10:15:55"), `createTime` "NA",
 `productType` "MARGIN", and 9 trades since 29 Nov including the open spread.
+
+**Expiry (added the same day).** An option he holds to expiry is settled by
+the exchange, not traded, so no fill ever takes it off his tracked book. The
+stream now settles it after the margin card's `settle_after` on expiry day
+(or any time after), at intrinsic value against the underlying's official
+close -- the same lookup and formula the options risk desk uses to settle
+PAPER -- and journals it EXPIRED with his realised P&L. No close published
+yet means it waits and retries every minute, never guesses.

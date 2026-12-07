@@ -107,7 +107,8 @@ def summarise(fills: List[MirrorFill]) -> Dict[str, Any]:
         d = delay_seconds(fill)
         if d is not None:
             delays.append(d)
-    real = [f for f in fills if f.source != "SAFETY"]
+    # A safety close and an expiry settlement are not fills he made.
+    real = [f for f in fills if f.source not in ("SAFETY", "EXPIRY")]
     copied = counts.get("COPIED", 0) + counts.get("PARTIAL", 0)
     return {
         "realFills": len(real),
