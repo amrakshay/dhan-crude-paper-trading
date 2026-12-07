@@ -479,3 +479,12 @@ def test_the_account_read_never_reaches_orders_or_positions():
     for literal in literals:
         for word in ("/orders", "/positions", "/funds", "/holdings", "/killswitch"):
             assert word not in literal, f"{literal!r} names {word}"
+
+
+def test_the_trade_history_is_the_trade_book_url_with_dates_and_a_page():
+    """Added 2026-12-07. The only path ever appended to /v2/trades is
+    /{from}/{to}/{page}: three values, all formatted from dates and an int."""
+    tree = ast.parse(ORDER_UPDATE_CLIENT.read_text(encoding="utf-8"))
+    joined = [node for node in ast.walk(tree) if isinstance(node, ast.JoinedStr)]
+    urls = [ast.unparse(node) for node in joined if "url" in ast.unparse(node)]
+    assert urls == ["f'{url}/{from_date.isoformat()}/{to_date.isoformat()}/{page}'"], urls

@@ -15,7 +15,9 @@ TWO SURFACES, BOTH READ-ONLY:
                                      else is documented and nothing else is
                                      sent from here.
 
-    GET https://api.dhan.co/v2/trades   Today's trade book. Read once per
+    GET https://api.dhan.co/v2/trades   Today's trade book, and under the same
+                                     base the Trade History
+                                     (/{from}/{to}/{page}). Read once per
                                      (re)connect, because the stream does not
                                      replay what happened while this process
                                      was not listening. On that exact URL Dhan
@@ -36,6 +38,7 @@ Login, per the docs export of 2026-11-25 (read 2026-11-29):
 The token travels in that message, never in a URL, and is never logged.
 """
 import json
+from datetime import date
 from typing import Any, AsyncIterator, Dict, List, Tuple
 
 import httpx
@@ -66,6 +69,15 @@ def credentials() -> Tuple[str, str]:
         config_utils.get_property_value("dhan.client_id", "") or "",
         config_utils.get_property_value("dhan.access_token", "") or "",
     )
+
+
+def token_fingerprint():
+    """A one-way fingerprint of the configured token, never the token itself.
+
+    The stream compares it with the one it logged in with: Dhan keeps this
+    socket open after the token it authenticated with is revoked.
+    """
+    return dhan_auth_state.fingerprint(credentials()[1] or None)
 
 
 def has_credentials() -> bool:
@@ -138,3 +150,30 @@ async def fetch_todays_fills(url: str = TRADE_BOOK_URL) -> List[Dict[str, Any]]:
     if isinstance(rows, dict):
         rows = rows.get("data") or []
     return [row for row in rows if isinstance(row, dict)]
+
+
+HISTORY_MAX_PAGES = 50
+
+
+async def fetch_fills_between(from_date: date, to_date: date, url: str = TRADE_BOOK_URL) -> List[Dict[str, Any]]:
+    """Executed trades between two dates, every page, oldest page first.
+
+    Dhan's Trade History: `GET /v2/trades/{from-date}/{to-date}/{page}`, pages
+    counted from 0. The same base URL as today's trade book and, like it, GET
+    only -- decided 2026-12-07, after the order-update socket sat on a revoked
+    token for a week and missed a position opening (DHAN_MIRROR_PLAN.md
+    section 12). It is how the mirror rebuilds the operator's position since it
+    was switched on, so an exit is never mistaken for a new trade.
+
+    Stops at the first empty page, and at HISTORY_MAX_PAGES so a server that
+    never returns an empty page cannot keep this looping.
+    """
+    rows: List[Dict[str, Any]] = []
+    for page in range(HISTORY_MAX_PAGES):
+        batch = await fetch_todays_fills(
+            f"{url}/{from_date.isoformat()}/{to_date.isoformat()}/{page}"
+        )
+        if not batch:
+            break
+        rows.extend(batch)
+    return rows

@@ -64,6 +64,21 @@ class InstrumentRepository(BaseRepository[Instrument]):
         )
         return list(result.scalars().all())
 
+    async def has_active_options(self, underlying_symbol: str, today: date, within_days: int) -> bool:
+        """Is any active index option on this underlying expiring in the window?"""
+        from datetime import timedelta
+
+        result = await self.session.execute(
+            select(Instrument.id).where(
+                Instrument.underlying_symbol == underlying_symbol,
+                Instrument.instrument_type == "OPTIDX",
+                Instrument.is_active.is_(True),
+                Instrument.expiry_date >= today,
+                Instrument.expiry_date <= today + timedelta(days=within_days),
+            ).limit(1)
+        )
+        return result.first() is not None
+
     async def list_expiries(
         self, underlying_symbol: str, instrument_type: str, on_or_after: Optional[date] = None
     ) -> List[date]:

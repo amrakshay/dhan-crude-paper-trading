@@ -268,7 +268,7 @@ async def test_a_trade_book_reread_of_a_fill_the_stream_delivered_is_ignored(mir
 
 async def test_anything_but_a_nifty_index_option_is_not_even_journalled(mirror):
     assert await _apply(_message(security_id=FOREIGN)) == []
-    assert await _apply(_message(security_id="123456")) == []
+    assert await _apply(_message(security_id="123456", DisplayName="RELIANCE")) == []
     async with session_scope() as session:
         assert (await session.execute(select(MirrorFill))).scalars().all() == []
 
@@ -384,3 +384,135 @@ async def test_the_stream_does_not_connect_while_the_strategy_is_off(monkeypatch
         registry.set_enabled(KEY, True)
     assert attempts == []
     assert stream.state == "STOPPED"
+
+
+# --- 5. the 2026-12-07 fixes: a revoked login, a stale master, the history -------
+
+def _history_row(order_id, security_id, side, quantity, price, when, symbol="NIFTY 08 DEC 25250 PUT",
+                 trade_id=None):
+    return {"orderId": order_id, "exchangeTradeId": trade_id or f"T{order_id}",
+            "securityId": security_id, "transactionType": side, "tradedQuantity": quantity,
+            "tradedPrice": price, "productType": "MARGIN", "exchangeTime": when,
+            "createTime": "NA", "customSymbol": symbol}
+
+
+async def test_the_history_is_read_page_by_page_until_an_empty_page(monkeypatch):
+    from datetime import date
+
+    from src.market.services import dhan_order_update_client as client
+
+    asked = []
+
+    async def page(url=None):
+        asked.append(url)
+        n = int(url.rsplit("/", 1)[-1])
+        return [_history_row(str(n), CE, "BUY", 65, 10.0, "2026-12-04T10:15:55")] if n < 2 else []
+
+    monkeypatch.setattr(client, "fetch_todays_fills", page)
+    rows = await client.fetch_fills_between(date(2026, 11, 29), date(2026, 12, 7))
+    assert len(rows) == 2
+    assert asked == [f"{client.TRADE_BOOK_URL}/2026-11-29/2026-12-07/{n}" for n in range(3)]
+
+
+def test_a_trade_read_twice_through_history_and_today_is_counted_once():
+    from src.mirror.services.mirror_stream import _unique_trades
+
+    row = _history_row("9", CE, "SELL", 65, 134.05, "2026-12-07T10:15:55")
+    assert len(_unique_trades([row, dict(row)])) == 1
+    [state] = parser.from_trade_book(_unique_trades([row, dict(row)]))
+    assert state.traded_quantity == 65
+
+
+async def test_a_nifty_fill_our_master_does_not_know_is_journalled_once_not_dropped(mirror):
+    message = _message(order_no="77", security_id="55555", DisplayName="NIFTY 08 DEC 25250 PUT")
+    [(leg, outcome, _, reason)] = await _apply(message)
+    assert outcome == "IGNORED" and "instrument master" in reason
+    assert await _apply(message) == [], "journalled once per order, not on every re-read"
+    banknifty = _message(order_no="78", security_id="55556", DisplayName="BANKNIFTY 08 DEC 55000 PUT")
+    assert await _apply(banknifty) == [], "another underlying stays silent"
+
+
+async def test_catch_up_rebuilds_a_position_opened_while_the_stream_was_deaf(mirror, monkeypatch):
+    """The live case of 2026-12-07: Zen opened a spread on 4 Dec, unseen.
+
+    Read from the history, both legs are journalled MISSED (nothing copied
+    late) and his position is known -- so when Zen exits, the exit is an EXIT
+    and paper does not open a naked short.
+    """
+    from src.market.services import dhan_order_update_client as client
+    from src.mirror.services.mirror_stream import MirrorStream
+
+    async def today(url=None):
+        return []
+
+    async def history(from_date, to_date, url=None):
+        return [_history_row("1", PE, "BUY", 65, 35.75, "2026-12-04T10:15:54"),
+                _history_row("2", CE, "SELL", 65, 134.05, "2026-12-04T10:15:55")]
+
+    monkeypatch.setattr(client, "fetch_todays_fills", today)
+    monkeypatch.setattr(client, "fetch_fills_between", history)
+    stream = MirrorStream()
+
+    async def since():
+        from datetime import date
+        return date(2026, 11, 29)
+
+    monkeypatch.setattr(stream, "tracking_since", since)
+    monkeypatch.setattr("src.mirror.services.mirror_stream.ist_today",
+                        lambda: __import__("datetime").date(2026, 12, 7))
+    result = await stream.reconcile()
+    assert result["ok"]
+    async with session_scope() as session:
+        fills = (await session.execute(select(MirrorFill))).scalars().all()
+        his = {p.security_id: p.net_quantity for p in
+               (await session.execute(select(MirrorPosition))).scalars().all()}
+    assert sorted(f.outcome for f in fills) == ["MISSED", "MISSED"]
+    assert his == {PE: 65, CE: -65}
+    # Zen exits: buys back the short call. An EXIT, and paper held nothing.
+    [(leg, outcome, _, _)] = await _apply(_message(order_no="3", security_id=CE, side="B", avg=120.0))
+    assert (leg, outcome) == ("EXIT", "NOTHING_HELD")
+    assert await _paper_net(CE) == 0, "no paper position opened by his exit"
+
+
+async def test_the_stream_reconnects_when_the_token_is_renewed(mirror, monkeypatch):
+    """Dhan keeps the socket open after revoking its token; the app must not."""
+    from websockets.asyncio.server import serve
+
+    from src.market.services import dhan_order_update_client as client
+    from src.mirror.services.mirror_stream import MirrorStream
+
+    tokens = {"value": "token-one"}
+    logins = []
+    monkeypatch.setattr(client, "credentials", lambda: ("1000000001", tokens["value"]))
+
+    async def nothing(*args, **kwargs):
+        return []
+
+    monkeypatch.setattr(client, "fetch_todays_fills", nothing)
+    monkeypatch.setattr(client, "fetch_fills_between", nothing)
+    monkeypatch.setattr("src.config_utils.get_property_value_boolean",
+                        lambda key, default=None: False if key == "market_feed.synthetic_feed"
+                        else (True if default is None else default))
+
+    async def hold_open(socket):
+        async for raw in socket:
+            logins.append(json.loads(raw)["LoginReq"]["Token"])
+        # never closes on its own: that is Dhan's behaviour being modelled
+
+    async with serve(hold_open, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        stream = MirrorStream(url=f"ws://127.0.0.1:{port}")
+        monkeypatch.setattr(stream, "ensure_instruments", nothing)
+        await stream.start()
+        for _ in range(30):
+            await asyncio.sleep(0.1)
+            if logins:
+                break
+        tokens["value"] = "token-two"
+        for _ in range(60):
+            await asyncio.sleep(0.1)
+            if len(logins) >= 2:
+                break
+        await stream.stop()
+    assert logins[:2] == ["token-one", "token-two"]
+    assert stream.token_reconnects >= 1

@@ -93,6 +93,17 @@ sends ONE message, the login, and then only receives) and
 on that exact URL Dhan documents GET and nothing else). The safety suite pins
 both: one `send`, and it is the login; no `post`/`put`/`delete`/`request`.
 
+On 2026-12-07 the same base gained Dhan's Trade History,
+`GET /v2/trades/{from}/{to}/{page}` -- still GET only, still that one module,
+the only path ever appended being two dates and a page number (asserted). It
+exists because the order-update socket is NOT closed by Dhan when the token it
+logged in with is revoked, and the app renews (rotates) that token daily: from
+30 Nov to 7 Dec the mirror sat "connected" on a dead login, Zen opened a
+position unseen, and a stream-only mirror would have read Zen's eventual EXIT
+as two new trades. The stream now reconnects whenever the configured token
+changes, and every (re)connect rebuilds the operator's position from the
+history since the strategy was switched on.
+
 What was deliberately NOT allowlisted, and must never be: `/v2/orders` (the
 order book is the same URL as PLACING an order) and `/v2/positions` (the same
 URL as `DELETE` "Exit All Positions", which squares off the whole account at

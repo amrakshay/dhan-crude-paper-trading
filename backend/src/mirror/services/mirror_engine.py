@@ -178,9 +178,65 @@ class MirrorEngine:
         return instrument
 
     # --- the one entry point ---------------------------------------------------
+    def _looks_mirrored(self, state: OrderFillState) -> bool:
+        """Does Dhan's OWN name say this is an option on a mirrored underlying?
+
+        Used only when OUR instrument master does not know the security id, to
+        tell "not ours" (ignore silently) from "ours, but the master is stale"
+        (journal it and alert). Dhan writes e.g. "NIFTY 08 DEC 25250 PUT";
+        "BANKNIFTY ..." must not match "NIFTY".
+        """
+        name = str(state.symbol or "").upper().split()
+        return (len(name) >= 2 and name[0] in self._underlyings()
+                and name[-1] in ("CALL", "PUT", "CE", "PE"))
+
+    async def _unknown_contract(self, state: OrderFillState, source: str) -> List[MirrorFill]:
+        """A fill on a mirrored underlying that our master does not hold.
+
+        It cannot be copied -- there is no instrument row to trade -- but it
+        must not vanish either: a week of Zen fills was dropped silently this
+        way before 2026-12-07. Journalled IGNORED once per order, with the
+        reason, and alerted.
+        """
+        seen = await self.repo.get_dhan_order(self.key, state.order_no)
+        if seen is not None and state.traded_quantity <= int(seen.traded_quantity):
+            return []
+        now = utc_now()
+        previous = int(seen.traded_quantity) if seen else 0
+        if seen is None:
+            seen = MirrorDhanOrder(strategy_key=self.key, order_no=state.order_no,
+                                   security_id=state.security_id, side=state.side,
+                                   traded_quantity=0, last_seen_at=now)
+            self.repo.add(seen)
+        seen.traded_quantity = state.traded_quantity
+        seen.average_price = state.average_price
+        seen.last_seen_at = now
+        fill = MirrorFill(
+            strategy_key=self.key, portfolio_id=None, dhan_order_no=state.order_no,
+            dhan_exchange_order_no=state.exchange_order_no, security_id=state.security_id,
+            trading_symbol=state.symbol, side=state.side, leg=LEG_ENTRY,
+            quantity=state.traded_quantity - previous,
+            product=state.product or (state.product_raw or None),
+            his_price=state.average_price if previous == 0 else None,
+            his_time=_naive_utc(state.his_time_ist), received_at=now, source=source,
+            algo_id=state.algo_id, outcome=OUTCOME_IGNORED,
+            reason=("Not in this application's instrument master (expired, or the "
+                    "master is stale): it cannot be traded or tracked."),
+        )
+        self.repo.add(fill)
+        await self.session.commit()
+        await self._alert([fill], force=True)
+        return [fill]
+
     async def apply(self, state: OrderFillState, source: str) -> List[MirrorFill]:
         instrument = await self.instrument_for(state.security_id)
         if instrument is None:
+            # Only when OUR master does not know the id at all is Dhan's own name
+            # consulted; a contract the master knows to be something else is
+            # simply not ours.
+            known = await self._instruments().get_by_security_id(str(state.security_id))
+            if known is None and self._looks_mirrored(state):
+                return await self._unknown_contract(state, source)
             return []
 
         seen = await self.repo.get_dhan_order(self.key, state.order_no)
@@ -403,10 +459,11 @@ class MirrorEngine:
         return made
 
     # --- alerts ----------------------------------------------------------------
-    async def _alert(self, fills: List[MirrorFill]) -> None:
+    async def _alert(self, fills: List[MirrorFill], force: bool = False) -> None:
         from src.connections.services.alert_service import AlertService
 
-        worth = [f for f in fills if f.outcome in (OUTCOME_REFUSED, OUTCOME_MISSED, OUTCOME_SAFETY_CLOSE)]
+        worth = fills if force else [
+            f for f in fills if f.outcome in (OUTCOME_REFUSED, OUTCOME_MISSED, OUTCOME_SAFETY_CLOSE)]
         if not worth:
             return
         try:

@@ -248,3 +248,32 @@ pending orders, backfilling a missed entry, reading his funds or positions.
 - Whether Dhan drops an idle order-update socket after a long silence (the task
   reconnects with backoff and re-reads the trade book either way).
 - Paper fill delay in practice.
+
+## 12. What went wrong in week one, and the fix (2026-12-07)
+
+Zen held a NIFTY 8 Dec put spread opened on 4 Dec, and the mirror showed
+nothing. Three causes, all found on the live instance:
+
+1. **Dhan keeps the order-update socket open after revoking its token.** The
+   stream logged in at 30 Nov 12:16; the app's daily renewal rotated the token
+   at 12:54, and the socket then stayed "connected" for a week delivering
+   nothing (0 messages). Fix: the session ends itself the moment the configured
+   token's fingerprint changes, and reconnects with the new one.
+2. **The live instrument master had no NIFTY options at all** -- last refreshed
+   23 Sep, before the Options Trader existed; nothing refreshes it on its own.
+   Even a live stream would have dropped every Zen fill as "not ours", silently.
+   Fix: every (re)connect checks for an active NIFTY option expiring within 7
+   days and runs the ordinary master refresh if there is none; and a fill whose
+   security id the master does not know, but whose Dhan name is a NIFTY
+   option, is journalled IGNORED with the reason and alerted instead of
+   vanishing.
+3. **The catch-up only read TODAY's trade book**, so a fill on an earlier day
+   during an outage was lost for good -- and with it his position, making his
+   later exit look like two new trades (one a naked short). Fix, on his choice
+   of the options offered: read Dhan's Trade History from the day the strategy
+   was switched on (the STRATEGY toggle row's last write) on every reconnect.
+   Late entries are journalled MISSED and not copied; exits are recognised.
+
+Verified read-only against the live account before deploying: the history
+returns ISO `exchangeTime` values ("2026-12-04T10:15:55"), `createTime` "NA",
+`productType` "MARGIN", and 9 trades since 29 Nov including the open spread.
