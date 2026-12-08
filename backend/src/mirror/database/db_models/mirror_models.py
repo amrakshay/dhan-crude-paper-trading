@@ -28,6 +28,7 @@ LEG_EXIT = "EXIT"
 # mirror_fills.source
 SOURCE_STREAM = "STREAM"
 SOURCE_TRADE_BOOK = "TRADE_BOOK"
+SOURCE_TRADE_POLL = "TRADE_POLL"   # the market-hours trade-book poll (the stream's backstop)
 SOURCE_EXPIRY = "EXPIRY"      # not a fill: his position settled at expiry
 
 # mirror_fills.outcome

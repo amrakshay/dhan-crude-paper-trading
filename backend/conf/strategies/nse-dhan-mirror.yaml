@@ -73,5 +73,12 @@ options:
 mirror:
   # How long to wait for a live book on a contract the feed was not carrying.
   book_wait_seconds: 4
+  # The stream's backstop: today's trade book is read this often while the
+  # market is open. Dhan counts /v2/trades as an Order API (7,000 a day);
+  # every 10 s over a 6h15m session is ~2,250.
+  poll_seconds: 10
+  # An ENTRY found in the trade book (poll or catch-up) is copied only if it
+  # is at most this old; older is MISSED -- a price that has moved.
+  copy_window_seconds: 60
   # Only these underlyings are copied (decision 2 of the plan).
   underlyings: ["NIFTY"]

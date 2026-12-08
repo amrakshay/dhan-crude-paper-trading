@@ -43,6 +43,7 @@ from src.mirror.database.db_models.mirror_models import (
     OUTCOME_SAFETY_CLOSE,
     SOURCE_EXPIRY,
     SOURCE_TRADE_BOOK,
+    SOURCE_TRADE_POLL,
     MirrorDhanOrder,
     MirrorFill,
     MirrorPosition,
@@ -138,6 +139,11 @@ class MirrorEngine:
         definition = self._definition()
         value = (definition.module_section("mirror").get("book_wait_seconds") if definition else None)
         return float(value if value is not None else 4)
+
+    def _copy_window_seconds(self) -> float:
+        definition = self._definition()
+        value = (definition.module_section("mirror").get("copy_window_seconds") if definition else None)
+        return float(value if value is not None else 60)
 
     def _armed(self) -> bool:
         from src.strategies.services.strategy_registry import get_strategy_registry
@@ -316,11 +322,21 @@ class MirrorEngine:
         if portfolio is None:
             fill.outcome, fill.reason = OUTCOME_NO_PORTFOLIO, "No active portfolio runs this strategy."
             return
-        if fill.leg == LEG_ENTRY and source == SOURCE_TRADE_BOOK:
-            fill.outcome, fill.reason = OUTCOME_MISSED, (
-                "Seen only in the trade book after a gap in the stream; a late "
-                "entry is not copied at a price that has moved.")
-            return
+        if fill.leg == LEG_ENTRY and source in (SOURCE_TRADE_BOOK, SOURCE_TRADE_POLL):
+            # Found in the trade book rather than on the stream. FRESH is what
+            # decides, not where it was read: an entry found within the copy
+            # window is still his trade at nearly his price; one found after a
+            # restart or an outage is a price that has moved (decision 6).
+            window = self._copy_window_seconds()
+            age = None
+            if fill.his_time is not None:
+                age = (fill.received_at - fill.his_time).total_seconds()
+            if age is None or age > window:
+                found = f"{age:.0f}s" if age is not None else "an unknown time"
+                fill.outcome, fill.reason = OUTCOME_MISSED, (
+                    f"Found in the trade book {found} after his fill (copy window "
+                    f"{window:.0f}s); a late entry is not copied at a price that has moved.")
+                return
         fill.outcome, fill.reason = "PENDING", ""
 
     # --- placing the copy ----------------------------------------------------

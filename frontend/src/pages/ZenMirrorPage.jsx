@@ -227,7 +227,7 @@ function FillsTab({ fills }) {
                 {formatIstDateTime(fill.hisTime || fill.receivedAt)}
                 {fill.source !== 'STREAM' ? (
                   <Typography variant="caption" color="text.secondary" display="block">
-                    {{ TRADE_BOOK: 'from trade history', EXPIRY: 'expiry settlement' }[fill.source] || 'safety'}
+                    {{ TRADE_BOOK: 'from trade history', TRADE_POLL: 'from trade-book poll', EXPIRY: 'expiry settlement' }[fill.source] || 'safety'}
                   </Typography>
                 ) : null}
               </TableCell>
@@ -326,6 +326,9 @@ function StreamTab({ stream, notes }) {
             {line('Messages', formatQty(stream.messages ?? null))}
             {line('Orders handled', formatQty(stream.fillsHandled ?? null))}
             {line('Reconnects', formatQty(stream.reconnects ?? null))}
+            {line('Trade-book polls', formatQty(stream.polls ?? null))}
+            {line('Last poll', stream.lastPollAt ? formatIstDateTime(stream.lastPollAt) : null)}
+            {line('Poll error', stream.lastPollError)}
             {line('Last catch-up', stream.lastReconcileAt ? `${formatIstDateTime(stream.lastReconcileAt)} — ${stream.lastReconcile}` : null)}
             {line('Last error', stream.lastError)}
           </TableBody>

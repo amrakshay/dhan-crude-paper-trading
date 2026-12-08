@@ -285,3 +285,27 @@ stream now settles it after the margin card's `settle_after` on expiry day
 close -- the same lookup and formula the options risk desk uses to settle
 PAPER -- and journals it EXPIRED with his realised P&L. No close published
 yet means it waits and retries every minute, never guesses.
+
+
+## 13. The stream is silent for Zen's orders; the trade book is polled (2026-12-08)
+
+His 10:16 entries on 8 Dec reached the journal only at 11:20, through the
+catch-up after the socket happened to drop -- so they were MISSED. After that
+reconnect the socket showed CONNECTED while Zen closed the spread at
+11:28:23-24, and again nothing arrived. Dhan's documentation says a SELF login
+receives every order in the account "irrespective of the platform"; for orders
+placed by Dhan Algos it demonstrably does not (or not on this account). A
+standalone probe with the same login was accepted and also received nothing.
+
+Fix: `MirrorStream.poll()` reads today's trade book every `mirror.poll_seconds`
+(10) while the strategy's market is open, through the same engine with source
+`TRADE_POLL`. The rule for an ENTRY found in the trade book is now FRESHNESS,
+not where it was read: within `mirror.copy_window_seconds` (60) of his fill it
+is copied; older is MISSED, as before. The engine's per-order de-duplication
+means the poll and the stream can never copy one fill twice. Dhan counts
+`/v2/trades` as an Order API (7,000/day); 10 s over a session is ~2,250.
+Expected copy delay is now the poll interval plus the book wait, ~10-15 s,
+against his sub-second -- the slippage figure will show what that costs.
+
+The stream is kept and now logs every frame at INFO, so if Dhan ever does push
+an order it will be visible.

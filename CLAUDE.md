@@ -89,7 +89,8 @@ URLs, both receive-only, both named in
 `src/market/services/dhan_order_update_client.py` and nowhere else:
 `wss://api-order-update.dhan.co` (Dhan's order-update stream -- the client
 sends ONE message, the login, and then only receives) and
-`https://api.dhan.co/v2/trades` (today's trade book, read once per reconnect;
+`https://api.dhan.co/v2/trades` (today's trade book, read on every reconnect
+and, since 2026-12-08, every 10 s while the market is open -- see below;
 on that exact URL Dhan documents GET and nothing else). The safety suite pins
 both: one `send`, and it is the login; no `post`/`put`/`delete`/`request`.
 
@@ -103,6 +104,17 @@ position unseen, and a stream-only mirror would have read Zen's eventual EXIT
 as two new trades. The stream now reconnects whenever the configured token
 changes, and every (re)connect rebuilds the operator's position from the
 history since the strategy was switched on.
+
+On 2026-12-08 it turned out the stream does not carry Zen's orders AT ALL.
+The socket reconnected at 11:20:34 and showed CONNECTED while Zen closed a
+spread at 11:28:23; no frame arrived, here or on 7 Dec, although Dhan's docs
+say an individual login receives orders "irrespective of the platform". The
+trade book had every fill. So the trade book is now POLLED every
+`mirror.poll_seconds` during market hours -- the same GET on the same URL,
+nothing new allowlisted -- and an entry found within
+`mirror.copy_window_seconds` of his fill is copied rather than journalled
+MISSED. The stream is kept, and logs every frame it receives, in case Dhan
+ever starts sending them.
 
 What was deliberately NOT allowlisted, and must never be: `/v2/orders` (the
 order book is the same URL as PLACING an order) and `/v2/positions` (the same

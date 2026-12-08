@@ -27,7 +27,11 @@ from src import config_utils
 from src.core.time_utils import ist_today, to_ist, utc_now
 from src.logging_config import get_logger
 from src.market.services import dhan_order_update_client as client
-from src.mirror.database.db_models.mirror_models import SOURCE_STREAM, SOURCE_TRADE_BOOK
+from src.mirror.database.db_models.mirror_models import (
+    SOURCE_STREAM,
+    SOURCE_TRADE_BOOK,
+    SOURCE_TRADE_POLL,
+)
 from src.mirror.services import order_update_parser as parser
 
 logger = get_logger("mirror.stream")
@@ -38,6 +42,7 @@ IDLE_RECHECK_SECONDS = 5.0
 BACKOFF_INITIAL = 1.0
 BACKOFF_MAX = 30.0
 EXPIRY_CHECK_SECONDS = 60.0
+DEFAULT_POLL_SECONDS = 10.0
 
 
 def task_enabled() -> bool:
@@ -81,6 +86,10 @@ class MirrorStream:
         self.last_error: Optional[str] = None
         self.token_reconnects = 0
         self.last_master_refresh: Optional[str] = None
+        self.polls = 0
+        self.poll_errors = 0
+        self.last_poll_at = None
+        self.last_poll_error: Optional[str] = None
 
     # --- lifecycle ----------------------------------------------------------
     async def start(self) -> None:
@@ -171,6 +180,14 @@ class MirrorStream:
             async for payload in stream:
                 self.last_message_at = utc_now()
                 self.messages += 1
+                # Every frame is logged: order events are rare, and "did Dhan
+                # send ANYTHING?" was unanswerable when Zen's fills of 7-8 Dec
+                # never arrived on a socket that showed CONNECTED throughout.
+                # No client id, no token -- only what the frame says happened.
+                data = payload.get("Data") if isinstance(payload.get("Data"), dict) else {}
+                logger.info("Order stream frame #%s: type=%s order=%s status=%s traded=%s source=%s",
+                            self.messages, payload.get("Type"), data.get("OrderNo"), data.get("Status"),
+                            data.get("TradedQty"), data.get("Source"))
                 state = parser.from_stream(payload)
                 if state is not None:
                     await self._handle(state, SOURCE_STREAM)
@@ -189,10 +206,14 @@ class MirrorStream:
             await self.reconcile(cutoff=connected_at)
             await self.expire_tracked()
             last_expiry_check = asyncio.get_running_loop().time()
+            last_poll = asyncio.get_running_loop().time()
             while not consumer.done():
                 if asyncio.get_running_loop().time() - last_expiry_check >= EXPIRY_CHECK_SECONDS:
                     last_expiry_check = asyncio.get_running_loop().time()
                     await self.expire_tracked()
+                if asyncio.get_running_loop().time() - last_poll >= self.poll_seconds():
+                    last_poll = asyncio.get_running_loop().time()
+                    await self.poll()
                 if self._stopping or not self.wanted():
                     self._set("IDLE", "strategy switched off")
                     return
@@ -331,6 +352,56 @@ class MirrorStream:
                                f"{len(states)} order(s) checked, {handled} new to the mirror.")
         return {"ok": True, "detail": self.last_reconcile}
 
+    @staticmethod
+    def poll_seconds() -> float:
+        from src.strategies.services.strategy_registry import get_strategy_registry
+
+        definition = get_strategy_registry().get(STRATEGY_KEY)
+        value = definition.module_section("mirror").get("poll_seconds") if definition else None
+        return float(value) if value else DEFAULT_POLL_SECONDS
+
+    @staticmethod
+    def market_open() -> bool:
+        from src.strategies.services.market_clock import is_market_open
+        from src.strategies.services.strategy_registry import get_strategy_registry
+
+        definition = get_strategy_registry().get(STRATEGY_KEY)
+        return definition is not None and is_market_open(definition)
+
+    async def poll(self) -> int:
+        """Today's trade book, read while the market is open: the stream's backstop.
+
+        On 7 and 8 Dec the order-update socket stayed CONNECTED through Zen's
+        exits and next entries and delivered none of them; they surfaced an
+        hour later, in the catch-up after the socket happened to drop, too late
+        to copy. The trade book had them all along. So it is read every
+        `mirror.poll_seconds` during the session, and an entry found inside
+        `mirror.copy_window_seconds` of his fill is copied (the engine decides).
+        The engine de-duplicates per order, so the poll and the stream cannot
+        copy the same fill twice, whichever sees it first.
+        """
+        if not self.market_open():
+            return 0
+        try:
+            rows = (await client.fetch_todays_fills(self._trade_book_url)
+                    if self._trade_book_url else await client.fetch_todays_fills())
+        except (client.OrderUpdateAuthError, client.OrderUpdateUnavailable) as error:
+            self.poll_errors += 1
+            detail = str(error)
+            if detail != self.last_poll_error:
+                logger.warning("Mirror trade-book poll failed: %s", detail)
+            self.last_poll_error = detail
+            return 0
+        if self.last_poll_error is not None:
+            logger.info("Mirror trade-book poll working again")
+        self.last_poll_error = None
+        self.polls += 1
+        self.last_poll_at = utc_now()
+        handled = 0
+        for state in parser.from_trade_book(rows):
+            handled += 1 if await self._handle(state, SOURCE_TRADE_POLL) else 0
+        return handled
+
     def status(self) -> Dict[str, Any]:
         return {
             "taskEnabled": task_enabled(),
@@ -344,6 +415,10 @@ class MirrorStream:
             "reconnects": self.reconnects,
             "tokenReconnects": self.token_reconnects,
             "lastMasterRefresh": self.last_master_refresh,
+            "polls": self.polls,
+            "pollErrors": self.poll_errors,
+            "lastPollAt": _iso(self.last_poll_at),
+            "lastPollError": self.last_poll_error,
             "lastReconcileAt": _iso(self.last_reconcile_at),
             "lastReconcile": self.last_reconcile,
             "lastError": self.last_error,

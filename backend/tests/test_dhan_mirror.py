@@ -583,3 +583,83 @@ async def test_nothing_settles_on_expiry_day_before_settlement_time(mirror):
     async with session_scope() as session:
         at_noon = datetime.combine(ist_today(), datetime.min.time()).replace(hour=12, tzinfo=IST)
         assert await MirrorEngine(session).expire_tracked(at_noon, close) == []
+
+
+# --- the trade-book poll: the stream's backstop (2026-12-08) ---------------------
+# On 7 and 8 Dec the socket stayed CONNECTED through four of Zen's fills and
+# delivered none; the trade book had every one of them.
+
+def _ist_stamp(seconds_ago):
+    from datetime import timedelta, timezone
+
+    # Against utc_now -- what the engine measures age with -- because the
+    # fixture freezes ist_now for the market clock.
+    return (utc_now().replace(tzinfo=timezone.utc).astimezone(IST)
+            - timedelta(seconds=seconds_ago)).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _polling_stream(monkeypatch, rows, open_=True):
+    from src.market.services import dhan_order_update_client as client
+    from src.mirror.services.mirror_stream import MirrorStream
+
+    calls = []
+
+    async def today(url=None):
+        calls.append(url)
+        if isinstance(rows, Exception):
+            raise rows
+        return rows
+
+    monkeypatch.setattr(client, "fetch_todays_fills", today)
+    stream = MirrorStream()
+    monkeypatch.setattr(stream, "market_open", lambda: open_)
+    return stream, calls
+
+
+async def _journal():
+    async with session_scope() as session:
+        return (await session.execute(select(MirrorFill).order_by(MirrorFill.id))).scalars().all()
+
+
+async def test_a_fresh_entry_found_by_the_poll_is_copied(mirror, monkeypatch):
+    rows = [{**_history_row("41", CE, "BUY", 65, 100.0, _ist_stamp(5)), "productType": "INTRADAY"}]
+    stream, _ = _polling_stream(monkeypatch, rows)
+    assert await stream.poll() == 1
+    [fill] = await _journal()
+    assert (fill.leg, fill.outcome, fill.source) == ("ENTRY", "COPIED", "TRADE_POLL"), fill.reason
+    assert await _paper_net() == 65
+    assert stream.polls == 1
+
+
+async def test_an_entry_the_poll_finds_after_the_copy_window_is_missed(mirror, monkeypatch):
+    rows = [_history_row("42", CE, "BUY", 65, 100.0, _ist_stamp(300))]
+    stream, _ = _polling_stream(monkeypatch, rows)
+    await stream.poll()
+    [fill] = await _journal()
+    assert fill.outcome == "MISSED" and "copy window" in fill.reason
+    assert await _paper_net() == 0
+
+
+async def test_the_poll_and_the_stream_never_copy_one_fill_twice(mirror, monkeypatch):
+    rows = [{**_history_row("43", CE, "BUY", 65, 100.0, _ist_stamp(3)), "productType": "INTRADAY"}]
+    stream, _ = _polling_stream(monkeypatch, rows)
+    await stream.poll()
+    await stream.poll()
+    assert await _apply(_message(order_no="43")) == [], "the stream arriving late adds nothing"
+    assert len(await _journal()) == 1
+    assert await _paper_net() == 65
+
+
+async def test_the_poll_reads_nothing_while_the_market_is_shut(mirror, monkeypatch):
+    stream, calls = _polling_stream(monkeypatch, [], open_=False)
+    assert await stream.poll() == 0
+    assert calls == [], "no trade-book request outside the session"
+
+
+async def test_a_failed_poll_is_counted_and_does_not_end_the_session(mirror, monkeypatch):
+    from src.market.services import dhan_order_update_client as client
+
+    stream, _ = _polling_stream(monkeypatch, client.OrderUpdateUnavailable("Trade book returned HTTP 500."))
+    assert await stream.poll() == 0
+    assert stream.poll_errors == 1 and "500" in stream.last_poll_error
+    assert stream.status()["pollErrors"] == 1
