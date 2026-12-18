@@ -5,7 +5,9 @@ options, bought on a +50% jump and held overnight. It gets its own ₹3,00,000
 portfolio and trades without a human. Strategy key `nse-btst-options`, label
 "BTST Options (Sanket)".
 
-Status: **PLAN, 2026-12-18. Nothing built.** Research is in
+Status: **BUILT on branch `feature/btst-options`, 2026-12-18; not merged, not
+pushed, not live.** Phases 1-6 committed and the spare-port rehearsal done; the
+go-live steps in section 10 are the operator's. Research is in
 `experiments/sanket-btst-momentum/` (README has every number quoted here).
 
 ---
@@ -212,7 +214,7 @@ Each phase ends with the full test suite green (including the safety suites) and
   - enable the strategy and **arm it** from the Strategies page;
   - confirm the 08:45 pre-flight alert is silent.
 - **First market day:** watch the 09:20 mark, the first trigger and the 09:25 exit on the page. After that it runs unattended.
-- **Rollback:** disarm. It journals but places nothing, and open legs still exit through the defended exit. Disabling also freezes, and history stays.
+- **Rollback:** disarm. It journals but places nothing. **As built, an open leg is NOT sold while unarmed** (see section 10.2) -- disarming freezes held legs and the exit job raises its stuck alert. To get out of a held leg, either re-arm, or close it by hand on Positions. Disabling also freezes, and history stays.
 
 ## 8. What done looks like
 
@@ -229,3 +231,73 @@ Each phase ends with the full test suite green (including the safety suites) and
 - BANKNIFTY / SENSEX versions.
 - Real orders. Never: see `CLAUDE.md` §1. Nothing here adds a Dhan URL; `/optionchain` and `/charts/historical` are already allowlisted.
 - Telegram control commands for this strategy (arming stays on the page).
+
+---
+
+## 10. As built (2026-12-18)
+
+### 10.1 Commits on `feature/btst-options`
+
+| Commit | Phase |
+|---|---|
+| `ca43530` | 1 -- skeleton: YAML, module hooks, visible and OFF |
+| `f4460c9` | 2 -- tables (one migration), the pure rules, the leg state machine, the journal |
+| `86dc8a7` | 3 -- 08:45 pre-flight, 09:20 mark from the option chain, feed pins |
+| `8bfa365` | 4 -- `btst-options-legs` watcher (500 ms): triggers and stops; the 09:25 defended exit; the 15:30 close-out |
+| `67eb7ac` | 5 -- parity: 40 backtest days replayed through the live rules, 41 tests; a 1.4x trigger matches 10 of 30 (negative control) |
+| `fc80713` | 6 -- three alert rules, `/api/btst-options/*`, the `/btst-options` page (six tabs) |
+| `6af9dcc` | sidebar fix found in the rehearsal (`/btst` lit up on `/btst-options`) |
+
+Full suite at `fc80713`: 1,590 passed, 9 failed, all 9 failing on `main` too
+(the IPO GMP fixtures, `test_near_future_is_the_front_month`, and the
+order-dependent `test_alerts` dispatcher test). Safety suites pass; no Dhan URL
+was added.
+
+### 10.2 Where it differs from the plan above
+
+- **Unarmed exits are journalled, not executed.** The plan said open legs still
+  exit when disarmed. As built it follows BTST Overnight's precedent: unarmed
+  places NO order, buy or sell, and the stuck-exit alert fires. Chosen because
+  "unarmed places nothing" is the guarantee every other module gives; the
+  rollback text above is updated. If you want disarm-but-still-exit, it is a
+  one-line change in `exit_service.run_exit` and `leg_watcher` -- say so.
+- **Live fills pay the far side of the book**, not the trigger: a MARKET order is
+  sent when the LTP reaches the trigger (there is no stop-order type in the
+  paper engine). The backtest assumed the fill at the trigger; the Performance
+  tab shows the gap ("fill vs trigger") as the measurement it is.
+
+### 10.3 Rehearsal -- what was and was not checked
+
+Checked, on port 24611 with a scratch database and the synthetic feed (never
+touching :24601 or its data):
+- the migration applies to a **copy of the live database**; the portfolio
+  script creates the Rs 3,00,000 book there and a second run leaves it
+  unchanged; on that copy only the new book runs `nse-btst-options` (the
+  default portfolio's "attach every strategy" seeding runs only on a first
+  start with NO portfolios, so the live Main book is not affected);
+- the app starts clean, `btst-options-legs` is running and EXPECTED on the
+  system health page, enable and arm work through the Strategies API, every
+  endpoint answers, all six tabs render with no console error, the alert
+  catalogue shows the three new rules on this page only, and the 15:30
+  close-out ran on its own at 23:10.
+
+NOT checked, and the first market day is therefore the first real test of it:
+- a replay of a recorded day's ticks through the RUNNING app, and a restart
+  mid-day (the plan asked for both). The rules and the state machine are
+  covered by the parity and execution tests, not by a live run;
+- the 08:45 pre-flight and the 09:20 mark against Dhan's real option chain
+  (market closed; synthetic feed).
+
+### 10.4 Go-live checklist (the operator's)
+
+1. Decide merge-or-run-branch; the live :24601 app runs `main`. Merge
+   `feature/btst-options` into `main` (or run the app from this worktree).
+2. Stop the app, back up `backend/data/paper_trading.db`, run
+   `CONFIG_PATH=conf .venv/bin/alembic upgrade head`.
+3. `CONFIG_PATH=conf .venv/bin/python scripts/create_btst_options_portfolio.py`
+   (`--dry-run` first if you like).
+4. Start the app. Strategies page: enable **BTST Options (Sanket)**, then arm it.
+5. System Health: `btst-options-legs` running and expected.
+6. Next trading day: 08:45 pre-flight (no alert = OK), 09:20 mark (two legs or
+   a reason), and watch the first trigger and the next 09:25 exit on
+   `/btst-options`.
