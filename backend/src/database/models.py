@@ -7,6 +7,12 @@ from src.btst.database.db_models.btst_session_model import (  # noqa: F401
     BtstHolding,
     BtstSession,
 )
+from src.btst_options.database.db_models.btst_options_models import (  # noqa: F401
+    BtstOptionsCandidate,
+    BtstOptionsEvent,
+    BtstOptionsLeg,
+    BtstOptionsSession,
+)
 from src.chart_trading.database.db_models.chart_trade_model import ChartTrade  # noqa: F401
 from src.connections.database.db_models.alert_model import Alert  # noqa: F401
 from src.connections.database.db_models.connection_model import (  # noqa: F401
