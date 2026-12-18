@@ -56,6 +56,7 @@ MODULE_HOOKS: Dict[str, str] = {
     "nse-btst-overnight": "src.btst.services.module_hooks",
     "nse-vcp-swing": "src.vcp.services.module_hooks",
     "nse-dhan-mirror": "src.mirror.services.module_hooks",
+    "nse-btst-options": "src.btst_options.services.module_hooks",
 }
 
 # What a hook module must provide. Named here so a module that half-implements

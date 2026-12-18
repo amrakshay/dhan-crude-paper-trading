@@ -98,9 +98,10 @@ def test_the_crude_module_ships_off_and_still_owns_crude_contracts():
     # to crude: a contract is owned by the module that describes it. Since
     # 2026-11-29 the Zen mirror claims them too, so no single owner is
     # returned and an order must name its strategy (or its portfolio must).
+    # BTST Options (Sanket) is the third claimant since 2026-12-18.
     assert registry.for_instrument("NSE_FNO", "NIFTY") is None
     assert {one.key for one in registry.strategies_for_instrument("NSE_FNO", "NIFTY")} == {
-        "nse-options-trader", "nse-dhan-mirror",
+        "nse-options-trader", "nse-dhan-mirror", "nse-btst-options",
     }
     assert registry.for_instrument("NSE_FNO", "USDINR") is None
     # Same underlying on another segment is not the same instrument.

@@ -1,0 +1,130 @@
+# ---------------------------------------------------------------------------
+# STRATEGY MODULE: BTST Options (Sanket).
+#
+# Sanket Thakar's "BTST BUY NFY 50 prem", automated in paper. See
+# BTST_OPTIONS_PLAN.md at the repository root for the whole design, and
+# experiments/sanket-btst-momentum/README.md for the research behind every
+# number below.
+#
+# Each trading day at 09:20, on each side (CE and PE), mark the NIFTY weekly
+# option whose premium is closest to Rs 62.5 within Rs 50-75. Buy it if it later
+# trades 1.5x that price the same day; stop it at half the fill; otherwise sell
+# it at 09:25 the next trading day. On the weekly-expiry day, use next week's
+# contract (the version that was backtested, Addendum A).
+#
+# This is NOT the NSE equity "BTST Overnight" module (nse-btst-overnight).
+# The two share a holding period and nothing else.
+#
+# ENABLED marks, watches and journals every decision. ARMED also places the
+# paper orders. Ships off and unarmed; arming is an explicit act on the
+# Strategies page.
+# ---------------------------------------------------------------------------
+
+key: "nse-btst-options"
+label: "BTST Options (Sanket)"
+description: >-
+  NIFTY weekly options bought on a 50% jump from their 09:20 price and held
+  overnight, Sanket Thakar's rules. Stop at half the fill, exit 09:25 next day.
+enabled_by_default: false
+
+underlying:
+  symbol: "NSEFNO"
+  exchange_segment: "NSE_FNO"
+  exchange_segment_code: 2
+  exchange_id: "NSE"
+
+# The SAME ingestion rule as nse-options-trader's and nse-dhan-mirror's index
+# options, which is what lets a third strategy claim NIFTY
+# (InstrumentSet.ingestion_signature). Change one and all three must change.
+instrument_sets:
+  - instrument_type: "OPTIDX"
+    exchange_segment: "NSE_FNO"
+    exchange_segment_code: 2
+    symbols: ["NIFTY"]
+    lot_size_source: "master"
+    max_days_to_expiry: 70
+    role: "index_options"
+
+# NIFTY's own daily bars are this module's trading calendar (missed-run
+# detection), exactly as for the other automated modules. No live tick is
+# subscribed for it.
+reference_instruments:
+  regime_index:
+    symbol: "NIFTY"
+    label: "NIFTY 50"
+    security_id: "13"
+    exchange_segment: "IDX_I"
+    exchange_segment_code: 0
+    instrument: "INDEX"
+
+contract_specs:
+  tick_size_divisor: 100
+
+market_hours:
+  timezone: "Asia/Kolkata"
+  open: "09:15"
+  close: "15:30"
+  trading_days: [0, 1, 2, 3, 4]
+
+subscription:
+  # What is HELD, plus what the module PINS: the two marked contracts of the
+  # day and any leg still open from yesterday. Nothing else.
+  kind: "positions"
+
+greeks:
+  expiries_to_poll: 0
+
+charges:
+  rate_card: "nse-equity-options"
+
+# SPAN, so a long option blocks its premium and nothing more, and the shared
+# options engine settles anything held into expiry. Orders are CARRYFORWARD:
+# an INTRADAY product would be squared off at 15:25 and the overnight hold,
+# which is the whole strategy, would never happen.
+margin:
+  model: "nse_span"
+  card: "nse-span"
+
+capabilities:
+  - "trade-notes"
+  - "pnl-reports"
+
+automation:
+  armed_by_default: false
+  # His rule is 1 lot per Rs 50,000 and the portfolio is Rs 3,00,000.
+  max_lots_per_order: 6
+
+# Read by the scheduler for the trading calendar ONLY. This module has no
+# regime gate: Sanket's rules have none.
+regime:
+  index_role: "regime_index"
+
+# Read by src/options/ (the engine) to find the index's chain.
+options:
+  index_underlyings:
+    NIFTY: 13
+
+# ---------------------------------------------------------------------------
+# Sanket's rules, R1-R6. Read-only: editable from no page, so this file stays
+# greppable against BTST_OPTIONS_PLAN.md section 2. `BtstOptionsParameters`
+# has no defaults -- a missing key names this file and the key.
+# ---------------------------------------------------------------------------
+btst_options:
+  underlying: "NIFTY"
+  # R2 -- the 09:20 mark.
+  mark_at: "09:20"
+  premium_min: "50"
+  premium_max: "75"
+  premium_target: "62.5"
+  # R3 -- buy on a 50% jump from the mark, until the close.
+  trigger_multiple: "1.5"
+  trigger_until: "15:29:59"
+  # R4 -- stop at half the fill. No target.
+  stop_fraction: "0.5"
+  # R5 -- sell at 09:25 the next trading day.
+  exit_at: "09:25"
+  # Addendum A -- on the weekly-expiry day, next week's contract.
+  expiry_day: "next_weekly"
+  # D5 -- Rs 50,000 per lot, cut after losses, never above max_lots.
+  capital_per_lot: "50000"
+  max_lots: 6
