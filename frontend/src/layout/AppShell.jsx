@@ -158,7 +158,9 @@ function AppShellInner() {
           <List sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
             {items.map((item) => {
               const Icon = item.icon;
-              const selected = location.pathname.startsWith(item.path);
+              // A path segment, not a string prefix: /btst must not light up on /btst-options.
+              const selected = location.pathname === item.path
+                || location.pathname.startsWith(`${item.path}/`);
               return (
                 <ListItem key={item.path} disablePadding>
                   <ListItemButton
