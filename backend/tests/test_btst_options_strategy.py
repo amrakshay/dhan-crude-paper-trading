@@ -8,7 +8,7 @@ option modules without disturbing them, and does NOTHING while it is enabled
 See BTST_OPTIONS_PLAN.md at the repository root.
 """
 from dataclasses import replace
-from datetime import datetime, time
+from datetime import datetime, timedelta, time
 from decimal import Decimal
 
 import pytest
@@ -213,8 +213,9 @@ async def test_enabled_on_its_own_it_puts_nothing_on_the_feed(db_session):
         await manager.stop()
 
 
-async def test_enabled_and_armed_outside_its_windows_the_clock_runs_nothing(db_session):
-    """At 11:00 nothing is due: the mark is 09:20-09:25 and is not re-run late."""
+async def test_at_11_00_only_the_defended_exit_runs_and_the_mark_is_not_rerun(db_session):
+    """The mark is 09:20-09:25 and is not re-run late; the exit is bounded only
+    at the bottom, so at 11:00 it runs (once) and finds nothing to sell."""
     from src.swing.services.scheduler import SwingScheduler
 
     registry = get_strategy_registry()
@@ -226,8 +227,9 @@ async def test_enabled_and_armed_outside_its_windows_the_clock_runs_nothing(db_s
     monday_11 = datetime(2026, 12, 21, 11, 0, tzinfo=IST)
     scheduler.checked_for_missed_at = monday_11  # not this test's subject
     ran = await scheduler.tick(monday_11)
-    assert ran == []
+    assert [run.kind for run in ran if run.strategy_key == KEY] == ["EXIT"]
     assert scheduler.last_error is None
+    assert await scheduler.tick(monday_11 + timedelta(seconds=30)) == []
 
 
 # --- 6. the portfolio (created at go-live, Phase 7) ------------------------------

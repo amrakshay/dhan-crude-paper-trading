@@ -343,6 +343,16 @@ async def lifespan(app: FastAPI):
         )
 
     try:
+        from src.btst_options.services.leg_watcher import get_btst_options_leg_watcher
+
+        await get_btst_options_leg_watcher().start()
+    except Exception:
+        logger.exception(
+            "BTST Options leg watcher failed to start; its triggers will NOT buy "
+            "and its stops will NOT sell"
+        )
+
+    try:
         await get_swing_scheduler().start()
     except Exception:
         logger.exception(
@@ -430,6 +440,9 @@ async def lifespan(app: FastAPI):
         await shutdown_token_refresh_monitor()
         await shutdown_swing_scheduler()
         await shutdown_swing_stop_monitor()
+        from src.btst_options.services.leg_watcher import shutdown_btst_options_leg_watcher
+
+        await shutdown_btst_options_leg_watcher()
         await shutdown_bracket_monitor()
         await shutdown_order_matcher()
         await shutdown_feed_manager()

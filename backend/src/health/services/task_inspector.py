@@ -35,6 +35,10 @@ TASK_DESCRIPTIONS = {
         "Watches the rotation's chandelier trailing stops and exits the ones "
         "that are hit"
     ),
+    "btst-options-legs": (
+        "Watches BTST Options' 1.5x buy triggers and 50% stops on live option "
+        "prices and places the paper orders"
+    ),
     "swing-scheduler": (
         "Runs the rotation's nightly decision and its rebalance on an IST clock"
     ),
@@ -266,7 +270,21 @@ def expected_task_names(*, is_synthetic: bool, feed_running: bool) -> Set[str]:
         if config_utils.get_property_value_boolean("swing.scheduler_enabled", True):
             expected.add("swing-scheduler")
 
+    # BTST Options' trigger and stop watcher. Started once; it watches only
+    # while its strategy is enabled, so it is expected only then.
+    if config_utils.get_property_value_boolean(
+        "btst_options.watcher_enabled", True
+    ) and _strategy_enabled("nse-btst-options"):
+        expected.add("btst-options-legs")
+
     return expected
+
+
+def _strategy_enabled(key: str) -> bool:
+    from src.strategies.services.strategy_registry import get_strategy_registry
+
+    registry = get_strategy_registry()
+    return registry.get(key) is not None and registry.is_enabled(key)
 
 
 def inspect(

@@ -5,8 +5,8 @@ BTST_OPTIONS_PLAN.md is "Sanket's rules only": there is no gate to relax and
 no time to move. The 09:20 mark and the 09:25 exit are R2 and R5, which are
 parameters in the YAML and editable from no page (root CLAUDE.md section 3a).
 
-**The clock, as of Phase 3** (the trigger watcher and the 09:25 exit arrive in
-Phase 4):
+**The clock, as of Phase 3** plus Phase 4's exit and close-out; the
+triggers and stops are `leg_watcher`, its own task:
 
   08:45 - 09:20   PRE-FLIGHT, once: the contracts, the credential, the feed.
                   Repairs the instrument master if it has to; reports the rest.
@@ -17,6 +17,9 @@ Phase 4):
                   trigger against a different price under the same rule. A
                   restart that misses the window loses the day, and the
                   missed-run check reports it.
+  09:25 onwards   THE EXIT (R5), retried while the market is open until
+                  nothing due is held. Bounded only at the bottom.
+  15:30           CLOSE-OUT: untriggered legs become NOT_TRIGGERED.
   15:45 onwards   NIFTY's own daily bar, once: this strategy's trading
                   calendar, refreshed here so missed-run detection does not
                   depend on the swing or VCP nightlies being switched on.
@@ -25,7 +28,7 @@ from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from typing import Any, Dict, List
 
-from src.btst_options.database.db_models.btst_options_models import RUN_MARK
+from src.btst_options.database.db_models.btst_options_models import RUN_CLOSE, RUN_EXIT, RUN_MARK
 from src.btst_options.services.btst_options_parameters import BtstOptionsParameters
 from src.database.session import session_scope
 from src.logging_config import get_logger
@@ -117,6 +120,15 @@ async def tick_strategy(scheduler, definition: StrategyDefinition, now: datetime
         key, RUN_MARK, today, now
     ):
         ran.append(await _run_mark(scheduler, definition, parameters, now))
+
+    if (clock >= parameters.exit_at and market_clock.is_market_open(definition, now)
+            and scheduler._may_attempt(key, RUN_EXIT, today, now)):  # noqa: SLF001
+        ran.append(await _run_exit(scheduler, definition, parameters, now))
+
+    if clock >= definition.market_hours.close and scheduler._may_attempt(  # noqa: SLF001
+        key, RUN_CLOSE, today, now
+    ):
+        ran.append(await _run_close(scheduler, definition, parameters, now))
 
     if clock >= BARS_FROM and scheduler._may_attempt(key, JOB_BARS, today, now):  # noqa: SLF001
         ran.append(await _run_bars(scheduler, definition, now))
@@ -224,6 +236,68 @@ async def _run_mark(scheduler, definition, parameters, now: datetime,
         logger.exception("BTST Options mark failed")
     finally:
         scheduler._idle()  # noqa: SLF001
+    return scheduler._record(run)  # noqa: SLF001
+
+
+async def _run_exit(scheduler, definition, parameters, now: datetime) -> JobRun:
+    """R5, the defended exit: retried until nothing due is still held."""
+    from src.btst_options.services.exit_service import ExitService
+    from src.market.services.feed_manager import get_feed_manager
+
+    run = JobRun(strategy_key=definition.key, kind=RUN_EXIT, at=now)
+    scheduler._mark_attempted(definition.key, RUN_EXIT, now)  # noqa: SLF001
+    scheduler._begin(f"the {parameters.exit_at:%H:%M} exit for {definition.label}")  # noqa: SLF001
+    try:
+        portfolios = await scheduler._portfolios(definition.key)  # noqa: SLF001
+        outcomes = []
+        for portfolio_id in portfolios:
+            async with session_scope() as session:
+                outcomes.append(await ExitService(
+                    session, definition, parameters, book=get_feed_manager().book,
+                ).run_exit(portfolio_id, now))
+        run.portfolios = len(outcomes)
+        run.detail = "; ".join(
+            f"portfolio {o.portfolio_id}: {o.skipped or f'{o.due} due, {o.sold} sold, {o.still_open} still open'}"
+            for o in outcomes) or "No active portfolio runs this strategy."
+        run.ok = all(o.still_open == 0 for o in outcomes)
+        if all(o.final for o in outcomes):
+            scheduler._mark_succeeded(definition.key, RUN_EXIT, now)  # noqa: SLF001
+        await _sync_pins(definition)
+    except Exception as exc:  # noqa: BLE001 - one job must not kill the task
+        run.ok = False
+        run.detail = f"{type(exc).__name__}: {exc}"
+        scheduler.last_error = run.detail
+        logger.exception("BTST Options exit failed")
+    finally:
+        scheduler._idle()  # noqa: SLF001
+    return scheduler._record(run)  # noqa: SLF001
+
+
+async def _run_close(scheduler, definition, parameters, now: datetime) -> JobRun:
+    """15:30: the day's untriggered legs end, once per portfolio per day."""
+    from src.btst_options.database.db_operations.btst_options_repository import (
+        BtstOptionsSessionRepository,
+    )
+    from src.btst_options.services.exit_service import ExitService
+
+    run = JobRun(strategy_key=definition.key, kind=RUN_CLOSE, at=now)
+    scheduler._mark_attempted(definition.key, RUN_CLOSE, now)  # noqa: SLF001
+    try:
+        closed = 0
+        for portfolio_id in await scheduler._portfolios(definition.key):  # noqa: SLF001
+            async with session_scope() as session:
+                if await BtstOptionsSessionRepository(session).ran_on_day(
+                        definition.key, RUN_CLOSE, now.date(), portfolio_id):
+                    continue
+                closed += await ExitService(session, definition, parameters).close_out(portfolio_id, now)
+                run.portfolios += 1
+        run.detail = f"{closed} untriggered leg(s) closed out."
+        scheduler._mark_succeeded(definition.key, RUN_CLOSE, now)  # noqa: SLF001
+        await _sync_pins(definition)
+    except Exception as exc:  # noqa: BLE001 - one job must not kill the task
+        run.ok = False
+        run.detail = f"{type(exc).__name__}: {exc}"
+        logger.exception("BTST Options close-out failed")
     return scheduler._record(run)  # noqa: SLF001
 
 
