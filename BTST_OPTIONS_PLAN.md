@@ -259,8 +259,8 @@ was added.
   exit when disarmed. As built it follows BTST Overnight's precedent: unarmed
   places NO order, buy or sell, and the stuck-exit alert fires. Chosen because
   "unarmed places nothing" is the guarantee every other module gives; the
-  rollback text above is updated. If you want disarm-but-still-exit, it is a
-  one-line change in `exit_service.run_exit` and `leg_watcher` -- say so.
+  rollback text above is updated. **Confirmed by the operator on 2026-12-18:
+  keep it this way.**
 - **Live fills pay the far side of the book**, not the trigger: a MARKET order is
   sent when the LTP reaches the trigger (there is no stop-order type in the
   paper engine). The backtest assumed the fill at the trigger; the Performance
