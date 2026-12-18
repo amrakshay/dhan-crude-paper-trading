@@ -579,6 +579,7 @@ from src.auth import auth_main_router  # noqa: E402
 from src.btst import btst_main_router  # noqa: E402
 from src.vcp import vcp_main_router  # noqa: E402
 from src.mirror import mirror_main_router  # noqa: E402
+from src.btst_options import btst_options_main_router  # noqa: E402
 from src.instruments import instruments_main_router  # noqa: E402
 from src.ipo import ipo_main_router  # noqa: E402
 from src.options_trader import options_trader_main_router  # noqa: E402
@@ -617,6 +618,7 @@ app.include_router(swing_main_router, prefix="/api")
 app.include_router(btst_main_router, prefix="/api")
 app.include_router(vcp_main_router, prefix="/api")
 app.include_router(mirror_main_router, prefix="/api")
+app.include_router(btst_options_main_router, prefix="/api")
 app.include_router(users_main_router, prefix="/api")
 app.include_router(market_ws_router)   # /ws/market -- not under /api
 

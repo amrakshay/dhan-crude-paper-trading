@@ -46,7 +46,7 @@ from src.strategies.services.strategy_definition import StrategyDefinition
 logger = get_logger("btst_options.exit")
 
 LATE_AFTER = timedelta(minutes=1)
-EVENT_EXIT_STUCK = "btst-options-exit-stuck"
+from src.connections.services.alert_catalogue import EVENT_BTST_OPTIONS_EXIT_STUCK as EVENT_EXIT_STUCK  # noqa: E402
 
 
 @dataclass

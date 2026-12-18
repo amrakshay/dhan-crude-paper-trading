@@ -16,6 +16,7 @@ import EventAvailableIcon from '@mui/icons-material/EventAvailable';
 import CompressIcon from '@mui/icons-material/Compress';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import CandlestickChartIcon from '@mui/icons-material/CandlestickChart';
+import BoltIcon from '@mui/icons-material/Bolt';
 
 /**
  * Every page the app has. Which of them a given role actually sees is decided
@@ -49,6 +50,8 @@ export const navigationItems = [
   { path: '/ipo', label: 'IPO Dashboard', icon: EventAvailableIcon },
   { path: '/swing', label: 'Swing Momentum', icon: AutoModeIcon },
   { path: '/btst', label: 'BTST Overnight', icon: NightsStayIcon },
+  // NIFTY weekly options bought on a +50% jump from 09:20 and held overnight.
+  { path: '/btst-options', label: 'BTST Options', icon: BoltIcon },
   { path: '/vcp', label: 'VCP Swing', icon: CompressIcon },
   // Copies the real Dhan account's NIFTY option fills (Zen) into paper.
   { path: '/mirror', label: 'Zen Credit Spread', icon: ContentCopyIcon },

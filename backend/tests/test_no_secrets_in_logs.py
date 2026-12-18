@@ -1481,3 +1481,32 @@ async def test_the_mirror_stream_never_logs_or_serves_the_token(
     overview = await auth_client.get("/api/mirror/overview")
     assert overview.status_code == 200
     assert token not in overview.text and signature not in overview.text
+
+
+async def test_the_btst_options_endpoints_never_serve_a_secret(auth_client):
+    """`/api/btst-options/overview` and `/health` (added 2026-12-18).
+
+    The health payload reads the feed manager, the scheduler and the
+    pre-flight, which checks the Dhan credential -- all beside the token in
+    the same config tree. It must report on the credential, never carry it.
+    """
+    import os
+
+    token = _sentinel_token()
+    saved = await auth_client.put(
+        "/api/settings",
+        json={"syntheticFeed": True, "clientId": SENTINEL_CLIENT_ID, "accessToken": token},
+    )
+    assert saved.status_code == 200, saved.text
+    for path in ("/api/btst-options/overview", "/api/btst-options/health"):
+        response = await auth_client.get(path)
+        assert response.status_code == 200, response.text
+        assert token not in response.text
+        for part in token.split("."):
+            if len(part) >= 9:
+                assert part not in response.text
+        assert SENTINEL_CLIENT_ID not in response.text
+        for name in ("APP_JWT_SECRET", "APP_ENCRYPTION_KEY", "APP_ADMIN_PASSWORD"):
+            value = os.environ.get(name)
+            if value and len(value) >= 9:
+                assert value not in response.text

@@ -149,6 +149,12 @@ async def _run_preflight(scheduler, definition, parameters, now: datetime) -> Jo
             f"OK: trading the {result.expiry} expiry."
             if result.ok else "; ".join(result.problems)
         )
+        if not result.ok:
+            from src.connections.services.alert_catalogue import EVENT_BTST_OPTIONS_PREFLIGHT
+
+            await _raise(definition, EVENT_BTST_OPTIONS_PREFLIGHT,
+                         f"{definition.label}: pre-flight found a problem before the "
+                         f"{parameters.mark_at:%H:%M} mark", run.detail)
         # Once a day either way: a problem found at 08:45 is still a problem at
         # 09:00, and the mark reports it on its own legs if it is.
         scheduler._mark_succeeded(definition.key, JOB_PREFLIGHT, now)  # noqa: SLF001
@@ -159,6 +165,21 @@ async def _run_preflight(scheduler, definition, parameters, now: datetime) -> Jo
     finally:
         scheduler._idle()  # noqa: SLF001
     return scheduler._record(run)  # noqa: SLF001
+
+
+async def _raise(definition, event: str, title: str, body: str, severity: str = "WARNING") -> None:
+    """A condition alert, written as a row; delivery is the dispatcher's."""
+    try:
+        from src.connections.services.alert_service import AlertService
+
+        async with session_scope() as session:
+            await AlertService(session).record_health(
+                event=event, title=title, body=body, severity=severity,
+                strategy_key=definition.key,
+            )
+            await session.commit()
+    except Exception:  # noqa: BLE001 - an alert must never lose the job
+        logger.exception("BTST Options could not record the %s alert", event)
 
 
 async def _sync_pins(definition: StrategyDefinition) -> None:
@@ -225,6 +246,12 @@ async def _run_mark(scheduler, definition, parameters, now: datetime,
         run.portfolios = len(outcomes)
         run.detail = "; ".join(f"portfolio {o.portfolio_id}: {o.status}, {o.detail}" for o in outcomes)
         run.ok = all(o.status != "FAILED" for o in outcomes)
+        if not run.ok:
+            from src.connections.services.alert_catalogue import EVENT_BTST_OPTIONS_MARK_FAILED
+
+            await _raise(definition, EVENT_BTST_OPTIONS_MARK_FAILED,
+                         f"{definition.label}: the {parameters.mark_at:%H:%M} mark failed; "
+                         f"no option is armed today", run.detail)
         # Done for the day whatever it found: a failed mark is recorded on its
         # legs, and the window is too short for a retry to measure 09:20.
         scheduler._mark_succeeded(definition.key, RUN_MARK, now)  # noqa: SLF001

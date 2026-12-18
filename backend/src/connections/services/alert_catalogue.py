@@ -71,6 +71,11 @@ EVENT_MISSED_SESSIONS = "missed-sessions"
 EVENT_STALE_BARS = "stale-bars"
 EVENT_DEFERRED_STOPS = "deferred-stops"
 EVENT_BTST_EXIT_INCOMPLETE = "btst-exit-incomplete"
+# BTST Options (Sanket). Three conditions; fills and exits are TRADE alerts
+# raised by `apply_fill` like every other strategy's.
+EVENT_BTST_OPTIONS_EXIT_STUCK = "btst-options-exit-stuck"
+EVENT_BTST_OPTIONS_PREFLIGHT = "btst-options-preflight"
+EVENT_BTST_OPTIONS_MARK_FAILED = "btst-options-mark-failed"
 EVENT_APP_STARTED = "app-started"
 # The options risk desk: one event name for its three rules, the rule being
 # part of the dedupe key (src/options/services/risk_desk.py).
@@ -89,6 +94,7 @@ STRATEGY_SWING = "nse-swing-momentum"
 STRATEGY_BTST = "nse-btst-overnight"
 STRATEGY_OPTIONS_TRADER = "nse-options-trader"
 STRATEGY_DHAN_MIRROR = "nse-dhan-mirror"
+STRATEGY_BTST_OPTIONS = "nse-btst-options"
 
 
 
@@ -619,6 +625,67 @@ RULES: Tuple[AlertRule, ...] = (
         category=CATEGORY_ADMIN,
         kind=KIND_TEST,
         collapsing="Never collapsed.",
+    ),
+    AlertRule(
+        key=EVENT_BTST_OPTIONS_EXIT_STUCK,
+        title="A BTST Options leg is still held after its 09:25 exit",
+        trigger=(
+            "The exit ran and a leg due today was not sold: the order was "
+            "refused, the book had no depth, the market was not trading, or "
+            "the strategy is not armed. Says so by name when the option "
+            "EXPIRES today."
+        ),
+        why=(
+            "R5 sells at 09:25 the next day; every minute held after that is a "
+            "different trade. An option held into its own expiry is settled "
+            "at intrinsic value at the close, which is the backstop, not the "
+            "plan."
+        ),
+        severity=SEVERITY_CRITICAL,
+        category=CATEGORY_STRATEGY,
+        kind=KIND_HEALTH,
+        dedupe_prefix=_health(EVENT_BTST_OPTIONS_EXIT_STUCK),
+        strategy_scoped=True,
+        strategy_keys=(STRATEGY_BTST_OPTIONS,),
+        collapsing="A CONDITION: one message when a leg gets stuck, silence while it stays stuck.",
+    ),
+    AlertRule(
+        key=EVENT_BTST_OPTIONS_PREFLIGHT,
+        title="BTST Options pre-flight found a problem before the 09:20 mark",
+        trigger=(
+            "At 08:45 the instrument master had no tradeable NIFTY weekly even "
+            "after a refresh, the Dhan credentials were missing or refused, or "
+            "the feed was synthetic."
+        ),
+        why=(
+            "The mark is bounded to 09:20-09:25. A problem found at 08:45 is "
+            "half an hour in which a person can fix it; found at 09:20 it costs "
+            "the day."
+        ),
+        severity=SEVERITY_WARNING,
+        category=CATEGORY_STRATEGY,
+        kind=KIND_HEALTH,
+        dedupe_prefix=_health(EVENT_BTST_OPTIONS_PREFLIGHT),
+        strategy_scoped=True,
+        strategy_keys=(STRATEGY_BTST_OPTIONS,),
+        collapsing="A CONDITION: once per problem state, not once per day it persists.",
+    ),
+    AlertRule(
+        key=EVENT_BTST_OPTIONS_MARK_FAILED,
+        title="BTST Options could not mark its 09:20 options",
+        trigger="The option chain could not be read after three attempts, or no expiry was tradeable.",
+        why=(
+            "The mark is the day's only chance to trade (R2 measures 09:20 and "
+            "is not repeated later), so a failed mark is a lost day."
+        ),
+        severity=SEVERITY_WARNING,
+        category=CATEGORY_STRATEGY,
+        kind=KIND_HEALTH,
+        dedupe_prefix=_health(EVENT_BTST_OPTIONS_MARK_FAILED),
+        strategy_scoped=True,
+        strategy_keys=(STRATEGY_BTST_OPTIONS,),
+        collapsing="A CONDITION: one message per failing state.",
+        caveat="A holiday is NOT a failure: it is recorded as NO_SESSION and alerts nothing.",
     ),
 )
 
