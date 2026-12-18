@@ -245,7 +245,9 @@ async def test_the_evening_runs_the_nightly_and_NOT_the_rebalance(db_session):
     await _seed_calendar(db_session)
 
     ran = await SwingScheduler().tick(now=AFTER_NIGHTLY)
-    assert {run.kind for run in ran} == {RUN_NIGHTLY}
+    # The ROTATION's runs. Every strategy is enabled in tests, and since
+    # 2026-12-18 BTST Options refreshes NIFTY's daily bar in the evening too.
+    assert {run.kind for run in ran if run.strategy_key == STRATEGY} == {RUN_NIGHTLY}
 
 
 async def test_nothing_runs_on_a_day_the_exchange_does_not_trade(db_session):
@@ -286,7 +288,8 @@ async def test_a_disabled_strategy_is_not_scheduled(db_session):
     registry = get_strategy_registry()
     registry.set_enabled(STRATEGY, False)
     try:
-        assert await SwingScheduler().tick(now=AFTER_NIGHTLY) == []
+        ran = await SwingScheduler().tick(now=AFTER_NIGHTLY)
+        assert [run for run in ran if run.strategy_key == STRATEGY] == []
     finally:
         registry.set_enabled(STRATEGY, True)
 

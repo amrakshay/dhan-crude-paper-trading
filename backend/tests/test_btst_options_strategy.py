@@ -213,8 +213,8 @@ async def test_enabled_on_its_own_it_puts_nothing_on_the_feed(db_session):
         await manager.stop()
 
 
-async def test_enabled_and_armed_the_clock_runs_nothing_for_it(db_session):
-    """Phase 1 has no jobs: a tick at 09:20 does no work for this strategy."""
+async def test_enabled_and_armed_outside_its_windows_the_clock_runs_nothing(db_session):
+    """At 11:00 nothing is due: the mark is 09:20-09:25 and is not re-run late."""
     from src.swing.services.scheduler import SwingScheduler
 
     registry = get_strategy_registry()
@@ -223,9 +223,9 @@ async def test_enabled_and_armed_the_clock_runs_nothing_for_it(db_session):
     registry.set_armed(KEY, True)
 
     scheduler = SwingScheduler()
-    at_the_mark = datetime.now(IST).replace(hour=9, minute=20, second=0, microsecond=0)
-    scheduler.checked_for_missed_at = at_the_mark  # not this test's subject
-    ran = await scheduler.tick(at_the_mark)
+    monday_11 = datetime(2026, 12, 21, 11, 0, tzinfo=IST)
+    scheduler.checked_for_missed_at = monday_11  # not this test's subject
+    ran = await scheduler.tick(monday_11)
     assert ran == []
     assert scheduler.last_error is None
 
