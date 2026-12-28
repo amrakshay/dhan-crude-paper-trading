@@ -17,6 +17,7 @@ from sqlalchemy import and_, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.btst_options.database.db_models.btst_options_models import (
+    RUN_MARK,
     STATUS_COMPLETED,
     BtstOptionsCandidate,
     BtstOptionsEvent,
@@ -118,14 +119,32 @@ class BtstOptionsSessionRepository(_AppendOnly, BaseRepository[BtstOptionsSessio
         return sorted({value for value in result.scalars().all() if value})
 
     async def first_completed_session(self, strategy_key: str) -> Optional[date]:
-        """The lower bound for missed-run detection: nothing before the module ran."""
+        """The first COMPLETED MARK: the lower bound for missed-mark detection.
+
+        Of the MARK only. Switching the strategy on after the close runs a
+        CLOSE at once, and counting that made 2026-12-18 -- enabled at 23:29 --
+        a "missed mark" that alerted 226 times.
+        """
         result = await self.session.execute(
             select(func.min(BtstOptionsSession.session_date)).where(
                 and_(
                     BtstOptionsSession.strategy_key == strategy_key,
+                    BtstOptionsSession.run_kind == RUN_MARK,
                     BtstOptionsSession.status == STATUS_COMPLETED,
                 )
             )
+        )
+        return result.scalar_one_or_none()
+
+    async def latest_for(self, strategy_key: str, run_kind: str, session_date: date,
+                         portfolio_id: int) -> Optional[BtstOptionsSession]:
+        result = await self.session.execute(
+            select(BtstOptionsSession).where(and_(
+                BtstOptionsSession.strategy_key == strategy_key,
+                BtstOptionsSession.run_kind == run_kind,
+                BtstOptionsSession.session_date == session_date,
+                BtstOptionsSession.portfolio_id == int(portfolio_id),
+            )).order_by(desc(BtstOptionsSession.id)).limit(1)
         )
         return result.scalar_one_or_none()
 
@@ -299,6 +318,11 @@ class BtstOptionsLegRepository(BaseRepository[BtstOptionsLeg]):
                         portfolio_id: Optional[int] = None) -> List[BtstOptionsLeg]:
         """Legs still held: FILLED, or FAILED (an exit that did not sell)."""
         return await self._in_states(strategy_key, leg_states.OPEN, portfolio_id)
+
+    async def reschedule_exit(self, leg: BtstOptionsLeg, day: date) -> None:
+        """The due date fell on a holiday. The state does not change, so no `move`."""
+        leg.exit_due_date = day
+        await self.session.flush()
 
     async def due_for_exit(self, strategy_key: str, today: date,
                            portfolio_id: Optional[int] = None) -> List[BtstOptionsLeg]:

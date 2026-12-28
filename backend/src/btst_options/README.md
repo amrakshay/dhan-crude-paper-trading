@@ -26,6 +26,9 @@ overnight. The plan, the decisions and the as-built notes are in
 - **Unarmed places nothing, buy or sell.** A held leg stays held and the exit
   job alerts. This differs from the plan's original rollback text; see the plan
   §10.2.
+- **The exit sells only into today's trading**, proven by the exchange's last
+  trade time or by NIFTY's own bars for today. On a holiday the leg is held and
+  its due date moves on; with no proof it holds, alerts and asks again.
 - **Lateness is recorded, not hidden**: `EXITED_LATE` with minutes.
 - **The watcher is off the tick path**: its own task and session, reads the
   book, never acts on a missing price or one from before today's open.

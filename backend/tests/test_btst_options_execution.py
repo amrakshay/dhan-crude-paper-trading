@@ -82,8 +82,8 @@ async def _portfolio(db_session, balance="300000"):
     return portfolio.id
 
 
-def quote(ltp, when, spread=Decimal("0.5"), depth_qty=100_000):
-    """A real book row for the contract, stamped at `when`."""
+def quote(ltp, when, spread=Decimal("0.5"), depth_qty=100_000, traded_at=None):
+    """A real book row for the contract, received and last traded at `when`."""
     ltp = Decimal(str(ltp))
     bid, ask = float(ltp - spread / 2), float(ltp + spread / 2)
     book = get_feed_manager().book
@@ -93,6 +93,7 @@ def quote(ltp, when, spread=Decimal("0.5"), depth_qty=100_000):
         "depth": [(depth_qty, depth_qty, 1, 1, bid, ask) for _ in range(5)],
     })
     book.get(CE)["ts"] = when.timestamp() * 1000
+    book.get(CE)["ltt"] = int((traded_at or when).timestamp())
     return book
 
 
@@ -263,9 +264,13 @@ async def test_unarmed_a_stop_is_logged_and_the_position_stays_held(db_session, 
 # --- R5: the 09:25 exit ---------------------------------------------------------------
 
 
-async def _exit(db_session, pid, now):
+async def _exit(db_session, pid, now, traded=True, holidays=()):
+    """`traded` answers for every day not in `holidays`."""
+    async def check(day):
+        return False if day in holidays else traded
+
     return await ExitService(db_session, _definition(), _parameters(),
-                             book=get_feed_manager().book).run_exit(pid, now)
+                             book=get_feed_manager().book, check_session=check).run_exit(pid, now)
 
 
 async def test_the_exit_sells_at_09_25_next_trading_day(db_session, contract):
@@ -306,16 +311,81 @@ async def test_a_leg_already_stopped_is_not_due_and_a_flat_contract_is_not_held(
     assert outcome.not_held == 1 and (await _leg(db_session, leg_id)).state == S.NOT_HELD
 
 
-async def test_on_a_holiday_the_exit_waits_and_says_why(db_session, contract):
+async def _stuck_alerts(db_session):
+    from sqlalchemy import select
+
+    from src.connections.database.db_models.alert_model import Alert
+
+    rows = (await db_session.execute(select(Alert))).scalars().all()
+    return [one for one in rows if "exit-stuck" in (one.dedupe_key or "")]
+
+
+async def test_christmas_2026_no_mark_ran_and_the_stale_quote_was_re_delivered(db_session, contract):
+    """The bug itself: no MARK row for the day, and a quote RECEIVED this
+    morning whose last trade was yesterday. Nothing may be sold."""
     pid = await _portfolio(db_session)
     leg_id = await _filled(db_session, pid)
-    db_session.add(BtstOptionsSession(
-        strategy_key=KEY, portfolio_id=pid, session_date=TUE, run_kind=RUN_MARK,
-        status=STATUS_SKIPPED, started_at=utc_now(), completed_at=utc_now()))
-    await db_session.commit()
-    outcome = await _exit(db_session, pid, at(TUE, 9, 25))
-    assert outcome.skipped and "no session" in outcome.skipped and outcome.final
+    quote("120", at(TUE, 10, 6), traded_at=at(MON, 15, 29))
+    before = len(await _stuck_alerts(db_session))
+    for minute in (6, 21, 36):
+        outcome = await _exit(db_session, pid, at(TUE, 10, minute), holidays=(TUE,))
+        assert outcome.no_session and outcome.sold == 0 and not outcome.final
     assert (await _leg(db_session, leg_id)).state == S.FILLED
+    assert await _held(db_session, pid) == 6 * LOT
+    assert len(await _stuck_alerts(db_session)) == before, "a holiday is not a stuck exit"
+    exits = [one for one in await BtstOptionsSessionRepository(db_session).list_recent(KEY, 50)
+             if one.run_kind == RUN_EXIT and one.session_date == TUE and one.portfolio_id == pid]
+    assert len(exits) == 1 and exits[0].status == STATUS_SKIPPED and "holiday" in exits[0].message
+
+
+async def test_after_a_holiday_the_next_sessions_exit_is_on_time_not_late(db_session, contract):
+    pid = await _portfolio(db_session)
+    leg_id = await _filled(db_session, pid)
+    quote("120", at(WED, 9, 25))
+    outcome = await _exit(db_session, pid, at(WED, 9, 25, 10), holidays=(TUE,))
+    leg = await _leg(db_session, leg_id)
+    assert outcome.sold == 1 and outcome.late == 0
+    assert leg.state == S.EXITED and leg.exit_due_date == WED
+
+
+async def test_with_no_proof_of_a_session_it_holds_alerts_and_asks_again(db_session, contract):
+    pid = await _portfolio(db_session)
+    await _filled(db_session, pid)
+    quote("120", at(TUE, 9, 25), traded_at=at(MON, 15, 29))
+    outcome = await _exit(db_session, pid, at(TUE, 9, 25, 10), traded=None)
+    assert outcome.waiting and outcome.sold == 0 and not outcome.final
+    assert await _held(db_session, pid) == 6 * LOT and await _stuck_alerts(db_session)
+    quote("120", at(TUE, 9, 26))  # the feed comes back: its own trade time is proof enough
+    outcome = await _exit(db_session, pid, at(TUE, 9, 26), traded=None)
+    assert outcome.sold == 1 and await _held(db_session, pid) == 0
+
+
+async def test_an_open_market_with_a_dead_feed_does_not_sell_into_yesterdays_book(db_session, contract):
+    pid = await _portfolio(db_session)
+    await _filled(db_session, pid)
+    quote("120", at(MON, 15, 29))
+    outcome = await _exit(db_session, pid, at(TUE, 9, 25, 10), traded=True)
+    assert outcome.waiting and outcome.sold == 0 and await _held(db_session, pid) == 6 * LOT
+
+
+async def test_neither_the_stop_nor_the_trigger_fires_on_a_quote_not_traded_today(db_session, contract):
+    pid = await _portfolio(db_session)
+    leg_id = await _filled(db_session, pid)
+    quote("20", at(TUE, 10, 0), traded_at=at(MON, 15, 29))   # far through the stop
+    await _watcher().run_once(at(TUE, 10, 0, 1))
+    assert (await _leg(db_session, leg_id)).state == S.FILLED
+    quote("20", at(TUE, 10, 0))
+    get_feed_manager().book.get(CE)["ltt"] = 0               # what Dhan sends before a trade
+    await _watcher().run_once(at(TUE, 10, 0, 2))
+    assert await _held(db_session, pid) == 6 * LOT
+
+
+async def test_switching_on_after_the_close_does_not_invent_a_missed_mark(db_session):
+    from src.btst_options.services.module_hooks import detect_missed
+
+    pid = await _portfolio(db_session)
+    await ExitService(db_session, _definition(), _parameters()).close_out(pid, at(MON, 23, 29))
+    assert await detect_missed(_definition(), db_session, [MON]) == []
 
 
 async def test_an_exit_with_no_depth_stays_open_and_raises_the_stuck_alert(db_session, contract):

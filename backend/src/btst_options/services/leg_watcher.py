@@ -31,6 +31,7 @@ from src import config_utils
 from src.btst_options.services import leg_states as S
 from src.btst_options.services import rules
 from src.btst_options.database.db_models.btst_options_models import EXIT_KIND_STOP
+from src.btst_options.services.market_data import last_traded_on
 from src.core.time_utils import IST, ist_now, utc_now
 from src.logging_config import get_logger
 from src.strategies.services import market_clock
@@ -123,11 +124,11 @@ class BtstOptionsLegWatcher:
         row = self.book.get(str(security_id))
         if not row or not row.get("ltp"):
             return None
-        ts = row.get("ts")
-        if ts is not None:
-            opened = datetime.combine(now.date(), definition.market_hours.open, tzinfo=IST)
-            if ts < opened.timestamp() * 1000:
-                return None  # yesterday's last tick, not today's price
+        opened = datetime.combine(now.date(), definition.market_hours.open, tzinfo=IST)
+        if (row.get("ts") or 0) < opened.timestamp() * 1000:
+            return None  # yesterday's last tick, not today's price
+        if not last_traded_on(row, now.date()):
+            return None  # re-delivered today, but nothing traded today (a holiday)
         return Decimal(str(row["ltp"]))
 
     # --- one pass ------------------------------------------------------------------

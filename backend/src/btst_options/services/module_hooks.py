@@ -286,7 +286,11 @@ async def _run_exit(scheduler, definition, parameters, now: datetime) -> JobRun:
         run.detail = "; ".join(
             f"portfolio {o.portfolio_id}: {o.skipped or f'{o.due} due, {o.sold} sold, {o.still_open} still open'}"
             for o in outcomes) or "No active portfolio runs this strategy."
-        run.ok = all(o.still_open == 0 for o in outcomes)
+        run.ok = all(o.still_open == 0 or o.no_session for o in outcomes)
+        if any(o.waiting for o in outcomes):
+            # The feed is not live yet. The 15-minute retry is for a job that
+            # FAILED; here every minute held past 09:25 is a different trade.
+            scheduler._attempted.pop((definition.key, RUN_EXIT, now.date()), None)  # noqa: SLF001
         if all(o.final for o in outcomes):
             scheduler._mark_succeeded(definition.key, RUN_EXIT, now)  # noqa: SLF001
         await _sync_pins(definition)

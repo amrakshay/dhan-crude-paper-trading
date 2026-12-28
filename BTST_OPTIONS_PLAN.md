@@ -301,3 +301,22 @@ NOT checked, and the first market day is therefore the first real test of it:
 6. Next trading day: 08:45 pre-flight (no alert = OK), 09:20 mark (two legs or
    a reason), and watch the first trigger and the next 09:25 exit on
    `/btst-options`.
+
+### 10.5 The Christmas-Day sale, and the fix (2026-12-28)
+
+On 2026-12-25 (NSE closed) the 09:25 exit sold 325 of NIFTY 29 DEC 25300 PUT
+at Rs 120.41 at 10:06. The holiday guard relied on the 09:20 mark having
+recorded "no session", and no mark ran that day.
+
+- **The exit now proves the session itself**: every due contract has a last
+  trade stamped today by the exchange (`ltt`), or NIFTY has bars for today and
+  the quote is fresh. No proof means hold, alert, and ask again.
+- **A holiday is not a late exit**: the due date moves to the next session.
+- **The trigger and the stop use the same `ltt` check.**
+- **Missed marks are counted from the first completed MARK.** Counting any run
+  reported 2026-12-18 (switched on at 23:29) as missed, over and over.
+- **The trade was corrected in the live database** at the operator's request:
+  order 90 is CANCELLED with the reason and its original fills in its event,
+  its cash and charges are reversed by two new ledger entries, and position 44
+  is open again. A backup was taken first
+  (`paper_trading.db.backup-before-void-order90-20261228-085543`).

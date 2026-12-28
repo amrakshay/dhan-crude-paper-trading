@@ -29,6 +29,22 @@ logger = get_logger("btst_options.market_data")
 INDEX_SEGMENT = "IDX_I"
 
 
+def last_traded_on(row, day: date) -> bool:
+    """Did this contract trade on `day`, by the EXCHANGE's last-trade time?
+
+    `row["ts"]` is when WE received a packet, which proves nothing: a
+    reconnect on a holiday delivers the last session's quote stamped now. On
+    2026-12-25 the exit sold a leg into exactly that. `ltt` is 0 until the
+    first trade of the day (checked against the live feed before the open on
+    2026-12-28), so zero or missing is a no.
+    """
+    try:
+        ltt = int((row or {}).get("ltt") or 0)
+        return ltt > 0 and datetime.fromtimestamp(ltt, IST).date() == day
+    except (TypeError, ValueError, OverflowError, OSError):
+        return False
+
+
 @dataclass(frozen=True)
 class ChainQuote:
     """One option leg from the chain at the mark. Money as Decimal."""

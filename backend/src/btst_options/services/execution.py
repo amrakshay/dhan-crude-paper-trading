@@ -55,9 +55,8 @@ class SellResult:
 
 
 def next_trading_day(definition: StrategyDefinition, day: date) -> date:
-    """The next weekday the strategy trades. Not holiday-aware: a holiday makes
-    the exit one day LATE, which errs towards reporting what is fine (the
-    same trade `btst` makes, backend CLAUDE.md 10h)."""
+    """The next weekday the strategy trades. Not holiday-aware: when the day
+    turns out to be a holiday, `exit_service` moves the due date on."""
     days = {int(one) for one in definition.market_hours.trading_days}
     one = day + timedelta(days=1)
     while one.weekday() not in days:

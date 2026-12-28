@@ -10,10 +10,13 @@ alert that collapses while it persists. A leg whose own option EXPIRES today
 and is still held after the exit is in the same alert by name, because at the
 close it settles at intrinsic value -- the backstop, not the plan.
 
-**It does not sell on a holiday.** A weekday with no NIFTY session would be
-filled against yesterday's book. The 09:20 mark has already asked; if it found
-no session the exit records SKIPPED and leaves everything for the next day,
-which then reads as a day late -- erring towards reporting what is fine.
+**It sells only into TODAY'S trading, and proves that itself.** Either every
+due contract has a last trade stamped today by the exchange, or NIFTY has bars
+for today and the quote is fresh. On a holiday the exit records SKIPPED, keeps
+the leg without raising the stuck alert, and the next session's sale is on
+time, not late. With no proof either way it holds, alerts and asks again on
+the next pass. Until 2026-12-28 this rested on the 09:20 mark having noticed
+the holiday; on 2026-12-25 no mark ran and a leg was sold on Christmas Day.
 
 **The close-out ends the day's triggers.** R3's trigger is live "that day"
 only; at 15:30 every ARMED leg becomes NOT_TRIGGERED so the next morning's
@@ -21,14 +24,13 @@ watcher never buys yesterday's mark (R6), and its contract is released from
 the feed.
 """
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
-from typing import List, Optional
+from datetime import date, datetime, timedelta
+from typing import Awaitable, Callable, Dict, List, Optional
 
 from src.btst_options.database.db_models.btst_options_models import (
     EXIT_KIND_TIME,
     RUN_CLOSE,
     RUN_EXIT,
-    RUN_MARK,
     STATUS_COMPLETED,
     STATUS_SKIPPED,
 )
@@ -38,14 +40,18 @@ from src.btst_options.database.db_operations.btst_options_repository import (
 )
 from src.btst_options.services import leg_states as S
 from src.btst_options.services.btst_options_parameters import BtstOptionsParameters
-from src.btst_options.services.execution import LegExecutor
-from src.core.time_utils import utc_now
+from src.btst_options.services.execution import LegExecutor, next_trading_day
+from src.btst_options.services.market_data import last_traded_on, session_traded
+from src.core.time_utils import ist_now, utc_now
 from src.logging_config import get_logger
 from src.strategies.services.strategy_definition import StrategyDefinition
 
 logger = get_logger("btst_options.exit")
 
 LATE_AFTER = timedelta(minutes=1)
+NO_SESSION = "NO_SESSION"
+NO_PRICE = "NO_PRICE"
+SessionCheck = Callable[[date], Awaitable[Optional[bool]]]
 from src.connections.services.alert_catalogue import EVENT_BTST_OPTIONS_EXIT_STUCK as EVENT_EXIT_STUCK  # noqa: E402
 
 
@@ -59,26 +65,71 @@ class ExitOutcome:
     still_open: int = 0
     skipped: Optional[str] = None
     armed: bool = True
+    no_session: bool = False   # a holiday: held quietly, not stuck
+    waiting: bool = False      # no price from today yet: retry on the next pass
     final: bool = False   # nothing left for a retry to do today
     notes: List[str] = field(default_factory=list)
 
 
 class ExitService:
     def __init__(self, session, definition: StrategyDefinition,
-                 parameters: BtstOptionsParameters, book=None):
+                 parameters: BtstOptionsParameters, book=None,
+                 check_session: Optional[SessionCheck] = None):
         self.session = session
         self.definition = definition
         self.p = parameters
         self.legs = BtstOptionsLegRepository(session)
         self.sessions = BtstOptionsSessionRepository(session)
         self.executor = LegExecutor(session, definition, parameters, book=book)
+        self._check_session = check_session or (
+            lambda day: session_traded(definition, parameters.underlying, day, ist_now()))
+        self._answers: Dict[date, Optional[bool]] = {}
 
-    async def _no_session_today(self, today) -> bool:
-        marks = await self.sessions.decided_session_dates(self.definition.key, RUN_MARK, [today])
-        if marks:
-            return False
-        latest = await self.sessions.latest(self.definition.key, RUN_MARK)
-        return bool(latest and latest.session_date == today and latest.status == STATUS_SKIPPED)
+    async def _traded(self, day) -> Optional[bool]:
+        """Did the market trade on `day`? None when it could not be asked."""
+        if day not in self._answers:
+            self._answers[day] = await self._check_session(day)
+        return self._answers[day]
+
+    async def _skip_holidays(self, due, today) -> None:
+        """Move a due date off a day that turned out to be a holiday.
+
+        `next_trading_day` knows weekends only. Without this a leg due on a
+        holiday is sold on the next session and reported as DAYS late.
+        """
+        for leg in due:
+            when = leg.exit_due_date
+            while when < today and await self._traded(when) is False:
+                when = next_trading_day(self.definition, when)
+            if when != leg.exit_due_date:
+                logger.info("BTST Options leg %s: exit due %s was a holiday; due %s",
+                            leg.id, leg.exit_due_date, when)
+                await self.legs.reschedule_exit(leg, when)
+        await self.session.commit()
+
+    async def _why_not_now(self, due, now: datetime) -> Optional[str]:
+        """None when every due leg has a price from TODAY's trading.
+
+        THE GUARD THAT WAS MISSING ON 2026-12-25. It used to rest on the 09:20
+        mark having recorded a holiday; the app missed 09:20 that day, no mark
+        ran, and the exit sold a leg on Christmas Day into a leftover quote.
+        It now proves the session itself, and an unanswered question means
+        "do not sell yet", never "carry on".
+        """
+        book = self.executor.book
+        opened = datetime.combine(now.date(), self.definition.market_hours.open, tzinfo=now.tzinfo)
+        # A leg already flat needs no price: `sell` only records NOT_HELD.
+        rows = [book.get(str(leg.security_id)) for leg in due
+                if await self.executor.held_quantity(leg) > 0]
+        if all(last_traded_on(row, now.date()) for row in rows):
+            return None
+        traded = await self._traded(now.date())
+        if traded is False:
+            return NO_SESSION
+        fresh = all(row and (row.get("ts") or 0) >= opened.timestamp() * 1000 for row in rows)
+        if traded and fresh:
+            return None  # the market is open; this contract has simply not traded yet
+        return NO_PRICE
 
     async def run_exit(self, portfolio_id: int, now: datetime) -> ExitOutcome:
         today = now.date()
@@ -87,14 +138,22 @@ class ExitService:
         due = await self.legs.due_for_exit(self.definition.key, today, portfolio_id)
         outcome.due = len(due)
 
-        if due and await self._no_session_today(today):
-            outcome.skipped = (f"{today} has no session (the 09:20 mark found none): "
+        blocked = await self._why_not_now(due, now) if due else None
+        if due and blocked != NO_SESSION:
+            await self._skip_holidays(due, today)
+        if blocked == NO_SESSION:
+            outcome.no_session = True
+            outcome.skipped = (f"{today} has no session (a market holiday): "
                                f"{len(due)} leg(s) stay held for the next one.")
         elif due and not outcome.armed:
             outcome.skipped = (f"NOT ARMED: {len(due)} leg(s) would be sold now. "
                                f"Journalled only; they stay held.")
         elif due and not self.executor.may_execute(now):
             outcome.skipped = f"{now:%H:%M} is outside continuous trading; will retry."
+        elif blocked == NO_PRICE:
+            outcome.waiting = True
+            outcome.skipped = (f"No price from today's trading yet for {len(due)} due leg(s), so "
+                               f"nothing was sold; retrying every pass.")
         else:
             scheduled = datetime.combine(today, self.p.exit_at, tzinfo=now.tzinfo)
             for leg in due:
@@ -115,15 +174,21 @@ class ExitService:
 
         still = await self.legs.due_for_exit(self.definition.key, today, portfolio_id)
         outcome.still_open = len(still)
-        outcome.final = not still or (outcome.skipped is not None and (
-            not outcome.armed or 'no session' in outcome.skipped))
-        await self.sessions.create(
-            strategy_key=self.definition.key, portfolio_id=portfolio_id, session_date=today,
-            run_kind=RUN_EXIT, status=STATUS_SKIPPED if outcome.skipped else STATUS_COMPLETED,
-            started_at=started, completed_at=utc_now(), message=self._message(outcome)[:1000],
-        )
+        # A holiday is NOT final: it is asked again through the day, so one wrong
+        # "no session" at 09:25 costs a quarter of an hour, not the exit.
+        outcome.final = not still or (outcome.skipped is not None and not outcome.armed
+                                      and not outcome.no_session)
+        status = STATUS_SKIPPED if outcome.skipped else STATUS_COMPLETED
+        message = self._message(outcome)[:1000]
+        last = await self.sessions.latest_for(self.definition.key, RUN_EXIT, today, portfolio_id)
+        if last is None or (last.status, last.message) != (status, message):
+            await self.sessions.create(
+                strategy_key=self.definition.key, portfolio_id=portfolio_id, session_date=today,
+                run_kind=RUN_EXIT, status=status,
+                started_at=started, completed_at=utc_now(), message=message,
+            )
         await self.session.commit()
-        if still:
+        if still and not outcome.no_session:
             await self._raise_stuck(outcome, still, now)
         return outcome
 
