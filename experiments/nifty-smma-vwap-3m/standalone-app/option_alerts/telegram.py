@@ -23,6 +23,7 @@ class Silent:
     def post(self, msg, then=lambda ok: None): then(None)
     def send(self, msg): return False, "the app was started with --no-send"
     def check(self, bot=""): return False, "the app was started with --no-send"
+    def groups(self, bot=""): return [], "the app was started with --no-send"
 
 
 class Telegram:
@@ -63,6 +64,35 @@ class Telegram:
     def check(self, bot: str = "") -> tuple[bool, str]:
         """Is the bot token (the saved one, or `bot`) good? Sends no message."""
         return self._call("getMe", None, tries=1, bot=bot)
+
+    def groups(self, bot: str = "") -> tuple[list[dict], str]:
+        """The groups and channels the bot was added to, or saw a message in, during the last 24 hours."""
+        try:
+            token = bot or self.cfg.load()["bot"]
+        except ConfigError as e:
+            return [], str(e)
+        if not token:
+            return [], "the bot token is missing"
+        self.log.hide(token)
+        try:
+            r = self.http.post(URL.format(token=token, method="getUpdates"), json={"timeout": 0}, timeout=20)
+            j = r.json()
+        except (requests.RequestException, ValueError) as e:
+            return [], type(e).__name__                 # never the full error: it holds the bot token
+        if r.status_code != 200:
+            return [], f"{r.status_code} {j.get('description', '')}"
+        found: dict[int, dict] = {}
+        for u in j.get("result") or []:
+            for kind in ("my_chat_member", "message", "channel_post"):
+                m = u.get(kind)
+                if not m or m["chat"]["type"] == "private":
+                    continue
+                c = m["chat"]
+                gone = kind == "my_chat_member" and m["new_chat_member"]["status"] in ("left", "kicked")
+                found.pop(c["id"], None)                # the newest one ends up last
+                if not gone and "migrate_to_chat_id" not in m:      # a group that grew gets a new id
+                    found[c["id"]] = {"id": str(c["id"]), "title": str(c.get("title") or "")[:80]}
+        return list(found.values())[::-1], ""
 
     def _call(self, method: str, body: dict | None, tries: int = 3, bot: str = "") -> tuple[bool, str]:
         try:

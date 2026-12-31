@@ -8,6 +8,7 @@ from test_engine import DAY, INDICES, at, jwt, make                             
 
 from option_alerts.dhan import QUOTE_URL, Dhan
 from option_alerts.server import create_app
+from option_alerts.telegram import Telegram
 
 PORT = 8421
 BOT = "1234567890:AAbbCCddEEffGGhhIIjjKKllMMnn"
@@ -50,7 +51,7 @@ def test_other_hosts_and_websites_are_refused(site):
 
 
 def test_every_change_needs_post(site):
-    changing = {"/api/watching", "/api/dhan-token", "/api/telegram", "/api/telegram/test", "/api/check", "/api/replay/stop"}
+    changing = {"/api/watching", "/api/dhan-token", "/api/telegram", "/api/telegram/test", "/api/telegram/groups", "/api/check", "/api/replay/stop"}
     for path in changing:
         assert site.get(path).status_code in (404, 405)
 
@@ -135,6 +136,36 @@ def test_telegram_settings(site):
     for bad in ({"chat_id": "hello there"}, {"chat_id": "-1\n[dhan]"}, {"bot_token": "nope"}, {}):
         assert site.post("/api/telegram", bad).status_code == 400
     assert site.e.cfg.load()["chat"] == "-100123456"
+
+
+def test_find_my_group(site):
+    t = Telegram(site.e.cfg, site.e.log, lambda s: None)
+    site.e.tg.groups = t.groups
+    chat = lambda i, name, kind="supergroup": {"id": i, "title": name, "type": kind}         # noqa: E731
+    joined = lambda c, s="member": {"my_chat_member": {"chat": c, "new_chat_member": {"status": s}}}  # noqa: E731
+    answer = [200, {"ok": True, "result": [
+        joined(chat(-1, "Old")), joined(chat(-1, "Old"), "kicked"), {"message": {"chat": chat(9, "", "private")}},
+        joined(chat(-2, "Small", "group")), {"message": {"chat": chat(-2, "Small", "group"), "migrate_to_chat_id": -1002}},
+        {"message": {"chat": chat(-1002, "Small")}}, {"poll": {}}, joined(chat(-1003, "<b>Alerts</b>", "channel"), "administrator")]}]
+    asked = []
+
+    def post(url, **k):
+        asked.append(url)
+        return type("R", (), {"status_code": answer[0], "json": lambda self: answer[1]})()
+    t.http.post = post
+    r = site.post("/api/telegram/groups", {"bot_token": BOT})
+    assert r.json["groups"] == [{"id": "-1003", "title": "<b>Alerts</b>"}, {"id": "-1002", "title": "Small"}]
+    assert asked == [f"https://api.telegram.org/bot{BOT}/getUpdates"]
+    assert site.e.cfg.load()["bot"] != BOT                       # looking saves nothing
+    answer[:] = [401, {"description": "Unauthorized"}]
+    assert "does not know" in site.post("/api/telegram/groups", {"bot_token": BOT}).json["error"]
+    assert site.post("/api/telegram/groups", {"bot_token": "nope"}).status_code == 400
+    assert not any(BOT in s for s in site.seen)
+
+
+def test_page_files_have_the_right_type_even_if_the_computer_has_them_wrong(site):
+    assert "javascript" in site.get("/app.js").headers["Content-Type"]
+    assert "css" in site.get("/style.css").headers["Content-Type"]
 
 
 # ------------------------------------------------------------------ live

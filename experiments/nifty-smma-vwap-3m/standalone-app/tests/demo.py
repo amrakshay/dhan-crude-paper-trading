@@ -20,6 +20,7 @@ from waitress import serve                                                      
 from option_alerts.config import Config                                               # noqa: E402
 from option_alerts.dhan import AuthError, DataError, Pace                             # noqa: E402
 from option_alerts.engine import Engine                                               # noqa: E402
+from option_alerts.rule import INDICES
 from option_alerts.server import create_app                                           # noqa: E402
 
 PORT = 8499
@@ -29,10 +30,14 @@ SEED = 10                                   # a day with two 3-of-3 signals, at 
 class Telegram(FakeTelegram):
     def send(self, msg): return self.ok, "" if self.ok else "400 chat not found"
     def check(self, bot=None): return True, ""
+    def groups(self, bot=""): return [{"id": "-1001234567890", "title": "My option alerts"}], ""
 
 
 class Moving(Market):
     """Options follow the spot, so the boards look like a real market."""
+
+    def official_close(self, spot_id, day):
+        return next((SPOT[n] * 1.002 for n in SPOT if INDICES[n].spot_id == spot_id), None)
 
     def __init__(self, clock):
         super().__init__(clock)

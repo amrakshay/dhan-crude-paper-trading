@@ -16,6 +16,7 @@ from pathlib import Path
 try:
     from waitress import create_server
 
+    from option_alerts.computer import steady_window
     from option_alerts.engine import Engine
     from option_alerts.server import create_app
 except ImportError as e:
@@ -36,7 +37,7 @@ def is_ours(port: int) -> bool:
 
 def busy(port: int) -> bool:
     with socket.socket() as s:
-        s.settimeout(1)
+        s.settimeout(0.3)                    # Windows waits the full time on a free port
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
@@ -46,6 +47,7 @@ def main():
     ap.add_argument("--no-send", action="store_true", help="do not send anything to Telegram")
     ap.add_argument("--home", type=Path, default=HOME, help=argparse.SUPPRESS)      # for tests
     a = ap.parse_args()
+    steady_window()
     used = [p for p in PORTS if busy(p)]
     for p in used:
         if is_ours(p):                       # a second copy would send every alert twice
@@ -60,7 +62,7 @@ def main():
     server = create_server(create_app(engine, port), host="127.0.0.1", port=port, threads=8, ident=None)
     engine.start()
     url = f"http://127.0.0.1:{port}"
-    print(f"\nOption Alerts is running: {url}\nKeep this window open. Press Ctrl+C to stop.\n", flush=True)
+    print(f"\nOption Alerts is running: {url}\nKeep this window open (you can minimise it). Closing it stops the alerts.\n", flush=True)
     if not a.no_browser:
         threading.Timer(0.5, webbrowser.open, [url]).start()
     try:

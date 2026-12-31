@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Option Alerts: guide</title>
+<style>
+body { font:17px/1.6 "Segoe UI",system-ui,sans-serif; color:#1b2733; background:#f3f5f8; margin:0; }
+main { max-width:760px; margin:0 auto; padding:32px 20px 60px; }
+h1 { font-size:30px; margin:0 0 6px; } h2 { font-size:23px; margin:44px 0 10px; } h3 { font-size:18px; margin:26px 0 6px; }
+ol,ul { padding-left:26px; } li { margin:7px 0; } img { display:block; width:100%; height:auto; border-radius:10px; margin:14px 0; }
+.box { background:#fff; border:1px solid #d5dce5; border-radius:10px; padding:12px 18px; margin:16px 0; } .warn { background:#fff6df; border-color:#ecd28a; }
+.win { max-width:430px; background:#0f5fa8; color:#fff; padding:18px 22px 20px; margin:14px 0; border-radius:4px; font-size:15px; } .win b { font-size:20px; font-weight:400; display:block; margin-bottom:8px; } .win u { display:block; margin-top:8px; }
+kbd { background:#e5eaf0; border-radius:5px; padding:1px 7px; font:inherit; font-weight:600; }
+table { width:100%; border-collapse:collapse; background:#fff; } td,th { text-align:left; vertical-align:top; border:1px solid #d5dce5; padding:9px 12px; } td:first-child { width:38%; font-weight:600; }
+@media print { body { background:#fff; } h2 { break-after:avoid; } img { max-width:440px; } }
+</style></head><body><main>
+<h1>Option Alerts</h1>
+<p>Watches NIFTY, BANKNIFTY and SENSEX option charts while the market is open and sends you a Telegram message when a signal appears.</p>
+<div class="box warn"><b>Please read this first.</b> These are signals, not advice. The app never places an order. When the full rule was tested on 2026 NIFTY data, it <b>lost about ₹12,500</b>. Treat an alert as a reason to look at the chart, not a reason to buy.</div>
+
+<h2>Before you start</h2>
+<ul><li>Your Windows laptop, its charger, and the internet.</li>
+<li>Your own Dhan account with the <b>Data APIs</b> subscription switched on. Check the price on Dhan's site before you subscribe.</li>
+<li>Telegram. Telegram on the laptop makes copying easier (web.telegram.org works too).</li></ul>
+
+<h2>Part 1: Set up (only once)</h2>
+<h3>1. Open the app</h3>
+<ol><li>Find the zip file you received. Right-click it and choose <kbd>Extract All</kbd>, then <kbd>Extract</kbd>.</li>
+<li>In the new folder, double-click <b>Start Option Alerts</b>.</li>
+<li>Windows may warn you, because it does not know this file:
+<div class="win"><b>Windows protected your PC</b>Microsoft Defender SmartScreen prevented an unrecognised app from starting.<u>More info</u></div>
+If the file came straight from Akshay, click <b>More info</b>, then <b>Run anyway</b>. If you see "Open File - Security Warning" instead, click <b>Run</b>.</li>
+<li>A black window opens. If it asks to install Python, press any key and wait. The first time takes a few minutes.</li>
+<li>Your browser opens with the page <b>Set up Option Alerts</b>.</li></ol>
+<div class="box"><b>Keep the black window open.</b> It is the app. You can minimise it, but closing it stops the alerts.</div>
+
+<h3>2. Connect Dhan</h3>
+<ol><li>Open <b>web.dhan.co</b> in a new tab and log in.</li><li>Go to <b>My Profile</b>, then <b>Access DhanHQ APIs</b>. Check that <b>Data APIs</b> is active.</li>
+<li>Generate an access token and copy it. It is a very long line of letters.</li><li>Go back to the app, paste it, and click <b>Check and continue</b>. Leave "Renew the token automatically" on.</li></ol>
+<img src="handover/pictures/setup-dhan.png" alt="The Dhan step of the setup page">
+
+<h3>3. Connect Telegram</h3>
+<ol><li>In Telegram, search for <b>@BotFather</b> (it has a blue tick) and press <b>Start</b>.</li>
+<li>Send <kbd>/newbot</kbd>. It asks for a name, then for a username that ends in <b>bot</b>. Any free one is fine.</li>
+<li>BotFather answers with the bot token: numbers, a colon, then letters. Copy it and paste it into the app.</li>
+<li>Make a new Telegram group for the alerts and add your new bot to it, using the username you chose.</li>
+<li>In the app, click <b>Find my group</b>, then <b>Save and send test message</b>. The test message should arrive in the group.</li></ol>
+<img src="handover/pictures/setup-telegram.png" alt="The Telegram step of the setup page">
+
+<h3>4. Start watching</h3>
+<p>Keep all three indices on, or switch off the ones you don't want. Click <b>Start watching</b>. That's all.</p>
+<div class="box warn"><b>Never share your Dhan token or bot token</b>, or a photo that shows them.</div>
+
+<h2>Part 2: Every trading morning</h2>
+<ol><li>Before <b>9:15</b>, open the laptop, plug in the charger and connect to the internet.</li><li>Double-click <b>Start Option Alerts</b>.</li>
+<li>Check that the top of the page shows <b>green dots</b> next to Dhan and Telegram.</li><li><b>Keep the lid open until 3:30.</b> The app stops the laptop from sleeping by itself, but closing the lid still puts it to sleep, and signals in that time are missed.</li>
+<li>After 3:30, close the black window.</li></ol>
+<div class="box"><b>After a weekend or a holiday</b> the Dhan token has usually expired, and the page says so. Generate a new one on web.dhan.co, as in the setup. In the app, open <b>Settings</b>, paste it under Dhan and click <b>Save token</b>.</div>
+<img src="handover/pictures/live.png" alt="The Live page">
+<p><small>The prices in this picture are made up.</small></p>
+
+<h3>What an alert means</h3>
+<ul><li><b>Bullish, CE</b>: call options are getting stronger. <b>Bearish, PE</b>: put options are getting stronger.</li><li><b>1/3, 2/3, 3/3</b>: how many of the three conditions were met.</li>
+<li>An alert named 10:00 arrives a little after 10:03, because its 3-minute candle has to finish first.</li><li>On the page, <b>How to read this</b> explains everything else.</li></ul>
+
+<h2>Part 3: If something looks wrong</h2>
+<table><tr><td>Windows refuses to run the file and there is no "Run anyway"</td><td>Call Akshay. Please don't switch off any Windows protection yourself.</td></tr>
+<tr><td>"The app's files are not next to this one"</td><td>You opened it from inside the zip. Right-click the zip, choose Extract All, and use the new folder.</td></tr>
+<tr><td>The page says the Dhan token has expired or was refused</td><td>Generate a new token and save it in Settings.</td></tr>
+<tr><td>"The app is not answering"</td><td>The black window was closed. Double-click Start Option Alerts again.</td></tr>
+<tr><td>"No group found yet"</td><td>Add the bot to your group, then try again. If it is already in the group, remove it and add it again.</td></tr>
+<tr><td>I closed the browser tab</td><td>Alerts carry on. Double-click Start Option Alerts to see the page again.</td></tr>
+<tr><td>No alerts for a long time</td><td>That can be normal. Open <b>Health</b>. If it shows no problem, there was simply no signal.</td></tr>
+<tr><td>Anything else</td><td>On the Health page click <b>Copy report</b> and send it to Akshay. Your tokens are left out of it.</td></tr></table>
+</main></body></html>

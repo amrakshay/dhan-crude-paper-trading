@@ -180,6 +180,14 @@ function saveSettings(change) {
 const saveToken = (b, input, note) => act(b, note, "Checking with Dhan…", async () => { SET = await api("dhan-token", { token:input.value }); input.value = ""; if (!wizard) settings(); return "Dhan accepted the token. Saved."; });
 const saveTelegram = (b, bot, chat, note, quiet) => act(b, note, "Checking…", async () => { const j = {}; if (bot.value.trim()) j.bot_token = bot.value; if (chat.value.trim()) j.chat_id = chat.value; SET = await api("telegram", j); bot.value = ""; if (!wizard) settings(); return quiet ? "" : "Saved. Send a test message to be sure it arrives."; });
 const testMessage = (b, note) => act(b, note, "Sending…", async () => { await api("telegram/test", {}); return "Sent. Look for it in Telegram."; });
+async function findGroup(b, bot, chat, note) {
+  let l = []; const pick = g => { chat.value = g.id; note.className = "note ok"; note.textContent = `Using "${g.title || g.id}". Now send a test message.`; };
+  if (!await act(b, note, "Looking…", async () => { l = (await api("telegram/groups", bot.value.trim() ? { bot_token:bot.value } : {})).groups; })) return;
+  if (l.length == 1) return pick(l[0]);
+  if (!l.length) { note.className = "note bad"; note.textContent = "No group found yet. Add the bot to your group, then press this again. If it is already in the group, remove it and add it again."; return; }
+  note.className = "note"; note.textContent = "Which one? ";
+  l.forEach(g => { const x = document.createElement("button"); x.className = "btn quiet"; x.textContent = g.title || g.id; x.onclick = () => pick(g); note.append(x, " "); });
+}
 
 // ---- first-time setup
 const WIZ = [["Dhan", "Check and continue"], ["Telegram", "Continue"], ["Indices", "Start watching"]];
@@ -188,7 +196,7 @@ function wiz() {
   const has = [SET.dhan.ending, SET.telegram.ending][step];
   $("#steps").innerHTML = WIZ.map((w, i) => `<span class="${i <= step ? "on" : ""}">${i + 1}. ${w[0]}</span>`).join("");
   $("#wiz").innerHTML = [`<ol><li>Open web.dhan.co, then My Profile, then Access DhanHQ APIs.</li><li>Check that the Data APIs subscription is active.</li><li>Generate an access token and paste it here.</li></ol><div class="form"><label class="f">Access token<input type="password" id="w1" autocomplete="off" placeholder="${has ? `Saved, ending …${esc(has)}` : "Paste the token"}"></label><label class="line"><span>Renew the token automatically<br><span class="dim small">Turn off if another program uses the same token</span></span><input type="checkbox" class="switch" id="wrenew" ${SET.dhan.auto_renew ? "checked" : ""}></label></div>`,
-    `<ol><li>In Telegram, message @BotFather, send /newbot and copy the bot token.</li><li>Add the bot to your group. In a channel, make it an admin.</li><li>Fill in both values and send a test.</li></ol><div class="form"><label class="f">Bot token<input type="password" id="w2" autocomplete="off" placeholder="${has ? `Saved, ending …${esc(has)}` : ""}"></label><label class="f">Group or channel id<input type="text" id="w3" autocomplete="off" placeholder="-1001234567890" value="${esc(SET.telegram.chat_id || "")}"></label><div><button class="btn quiet" id="wtest">Save and send test message</button></div></div>`,
+    `<ol><li>In Telegram, message @BotFather, send /newbot and copy the bot token.</li><li>Paste it below.</li><li>In Telegram, add the bot to your alerts group. In a channel, make it an admin.</li><li>Press Find my group, then send a test message.</li></ol><div class="form"><label class="f">Bot token<input type="password" id="w2" autocomplete="off" placeholder="${has ? `Saved, ending …${esc(has)}` : ""}"></label><label class="f">Group or channel id<input type="text" id="w3" autocomplete="off" placeholder="-1001234567890" value="${esc(SET.telegram.chat_id || "")}"></label><div class="acts"><button class="btn quiet" id="wfind">Find my group</button><button class="btn quiet" id="wtest">Save and send test message</button></div></div>`,
     `<p class="dim" style="margin-bottom:10px">You can change this later in Settings. Watching starts by itself each time you open the app.</p>` + SET.indices.map((x, i) => { const b = board(x.index); return `<label class="pick">${switches()[i]}<div><b>${x.index}</b><br><span class="dim small">${b?.expiry ? `${dm(b.expiry)} expiry, ${b.period}` : "Nearest expiry"}</span></div></label>`; }).join("")][step] +
     `<p class="note" id="wnote" role="status" style="margin-top:12px"></p><div class="line">${step ? '<button class="btn quiet" id="back">Back</button>' : "<span></span>"}<button class="btn" id="next">${WIZ[step][1]}</button></div>`;
 }
@@ -301,6 +309,7 @@ const CLICK = {
   how:() => { openChart = null; show(`<div class="head"><h1>How to read this</h1>${X}</div><dl class="how">${HOW.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`); }, how2:() => CLICK.how(),
   elog:() => { $("#only").checked = true; go("activity"); }, power:b => act(b, null, "…", async () => { await api("watching", { on:phase() == "stopped" }); take(await api("state")); }),
   dsave:b => saveToken(b, $("#dtok"), $("#dnote")), tsave:b => saveTelegram(b, $("#tbot"), $("#tchat"), $("#tnote")), ttest:b => testMessage(b, $("#tnote")),
+  tfind:b => findGroup(b, $("#tbot"), $("#tchat"), $("#tnote")), wfind:b => findGroup(b, $("#w2"), $("#w3"), $("#wnote")),
   back:() => { step--; wiz(); }, next:b => next(b), wtest:async b => { if (($("#w2").value || $("#w3").value != (SET.telegram.chat_id || "")) && !await saveTelegram(b, $("#w2"), $("#w3"), $("#wnote"), true)) return; testMessage(b, $("#wnote")); },
   rgo:async b => { if (job?.state == "running") { await api("replay/stop", {}).catch(() => {}); return; } try { replay(await api("replay", { day:$("#rd").value, index:$("#ri").value })); slow(); } catch (e) { $("#rout").innerHTML = `<p class="note bad">${esc(why(e))}</p>`; } },
   hcopy:b => say(b, async () => { await navigator.clipboard.writeText(report()); return "Copied. Tokens are left out"; }),

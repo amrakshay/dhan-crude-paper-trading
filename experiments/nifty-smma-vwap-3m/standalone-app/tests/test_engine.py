@@ -547,3 +547,27 @@ def test_sleeping_counts_only_while_the_market_is_open(make):
     assert e.gaps == [] and e.log.today()["app"]["warnings"] == 0
     e.beat(at(9, 0), at(9, 30)); e.beat(at(11, 0), at(11, 5))
     assert len(e.gaps) == 2 and e.log.today()["app"]["warnings"] == 2
+
+
+def test_stays_awake_only_when_a_sleep_would_miss_something(make):
+    e = make(now=at(8, 0))
+    assert [e.needed(at(h, m)) for h, m in ((8, 59), (9, 0), (12, 0), (15, 34), (15, 35))] == [False, True, True, True, False]
+    assert not e.needed(at(12, 0) + dt.timedelta(days=(5 - at(12, 0).weekday()) % 7))           # Saturday
+    e.pause()
+    assert not e.needed(at(12, 0))
+
+
+def test_a_file_held_for_a_moment_is_saved_anyway(tmp_path, monkeypatch):
+    from option_alerts import config
+    c, real, held = Config(tmp_path / "config.ini"), config.os.replace, [3]
+    c.load()
+
+    def replace(a, b):
+        if held[0]:
+            held[0] -= 1
+            raise PermissionError
+        real(a, b)
+    monkeypatch.setattr(config.os, "replace", replace)
+    monkeypatch.setattr(config.time, "sleep", lambda s: None)
+    c.save({("dhan", "access_token"): "new"})
+    assert c.load()["dhan"] == "new" and not held[0]

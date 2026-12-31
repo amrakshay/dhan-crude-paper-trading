@@ -7,6 +7,7 @@ import json
 import os
 import re
 import threading
+import time
 from pathlib import Path
 
 from .rule import INDICES
@@ -104,7 +105,13 @@ class Config:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)      # readable by this user only
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(body)
-        os.replace(tmp, self.path)
+        for left in range(9, -1, -1):
+            try:
+                return os.replace(tmp, self.path)
+            except PermissionError:                   # Windows: an antivirus is looking at the file for a moment
+                if not left:
+                    raise
+                time.sleep(0.1)
 
 
 def _widths(s: str) -> dict:

@@ -298,8 +298,11 @@ class Dhan:
                 saved["options"].setdefault(n, {}).update(expiries)
             saved["fetched"] = str(now.replace(tzinfo=None, microsecond=0))
             tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(saved), encoding="utf-8")
-            tmp.replace(path)
+            try:
+                tmp.write_text(json.dumps(saved), encoding="utf-8")
+                tmp.replace(path)
+            except OSError as e:                      # the list in memory is good; only the copy on disk is old
+                self.log.warn("app", f"the contract list could not be saved ({type(e).__name__})")
             return saved
 
     def options(self, index: str, day: dt.date) -> tuple[str, dict]:

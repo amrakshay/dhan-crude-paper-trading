@@ -6,6 +6,7 @@ other websites are refused; tokens can be saved but never read back; every answe
 from __future__ import annotations
 
 import datetime as dt
+import mimetypes
 import re
 import threading
 from pathlib import Path
@@ -20,9 +21,15 @@ from .dhan import AuthError, DataError, token_info
 from .engine import Engine
 from .rule import INDICES
 
+for kind, end in (("text/javascript", ".js"), ("text/css", ".css"), ("image/svg+xml", ".svg")):
+    mimetypes.add_type(kind, end)        # some Windows computers have these wrong, and the page would stay blank
+
 WEB = Path(__file__).resolve().parent.parent / "web"
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
        "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+BOT = re.compile(r"\d{5,20}:[\w-]{20,100}")
+NOT_A_BOT = "This does not look like a bot token. It has digits, a colon, then letters."
 
 
 class Bad(Exception):
@@ -242,8 +249,8 @@ def create_app(e: Engine, port: int) -> Flask:
         j, changes = body(bot_token=str, chat_id=str), {}
         bot, chat = j.get("bot_token", "").strip(), j.get("chat_id", "").strip()
         if bot:
-            if not re.fullmatch(r"\d{5,20}:[\w-]{20,100}", bot):
-                raise Bad("This does not look like a bot token. It has digits, a colon, then letters.")
+            if not BOT.fullmatch(bot):
+                raise Bad(NOT_A_BOT)
             ok, why = e.tg.check(bot)
             if not ok and why.startswith(("401", "404")):
                 raise Bad("Telegram does not know this bot token. Copy it again from @BotFather.")
@@ -260,6 +267,18 @@ def create_app(e: Engine, port: int) -> Flask:
         save(changes)
         e.log.info("app", "Telegram settings saved")
         return settings()
+
+    @app.post("/api/telegram/groups")
+    def find_groups():
+        bot = body(bot_token=str).get("bot_token", "").strip()
+        if bot and not BOT.fullmatch(bot):
+            raise Bad(NOT_A_BOT)
+        found, why = e.tg.groups(bot)
+        if why.startswith(("401", "404")):
+            raise Bad("Telegram does not know this bot token. Copy it again from @BotFather.")
+        if why:
+            raise Bad(f"Telegram could not be asked: {why}.", 502)
+        return jsonify(groups=found)
 
     @app.post("/api/telegram/test")
     def test_message():

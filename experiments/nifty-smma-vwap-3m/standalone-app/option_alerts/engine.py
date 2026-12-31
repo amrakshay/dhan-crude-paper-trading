@@ -18,6 +18,7 @@ import psutil
 import requests
 
 from . import __version__
+from .computer import Awake
 from .config import Config, ConfigError
 from .dhan import LIMITS, AuthError, DataError, Dhan
 from .journal import Journal
@@ -84,6 +85,7 @@ class Engine:
         self.cfg = cfg or Config(home / "config.ini")
         self.dh = dhan or Dhan(self.cfg, self.log, self.data, clock, sleep)
         self.sending = send
+        self.awake = Awake()
         self.tg = telegram or (Telegram(self.cfg, self.log, sleep) if send else Silent())
         self.lock = threading.RLock()
         self.wake, self.idle = threading.Event(), threading.Event()
@@ -535,6 +537,12 @@ class Engine:
             now = self.clock()
             self.beat(last, now)
             last = now
+            if self.awake.set(self.needed(now)):
+                self.log.info("app", "keeping the computer awake" if self.awake.on else "the computer may sleep again")
+
+    def needed(self, now) -> bool:
+        """Is this a time when a sleeping computer would miss something?"""
+        return self.running and now.weekday() < 5 and dt.time(9, 0) <= now.time() < dt.time(15, 35)
 
     def beat(self, last, now):
         if (now - last).total_seconds() > 60:
