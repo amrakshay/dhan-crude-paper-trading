@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Option Alerts</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top"><div class="brand">Option Alerts</div>
+  <nav id="nav"><button data-p="live">Live</button><button data-p="alerts">Alerts</button><button data-p="replay">Replay</button><button data-p="settings">Settings</button><button data-p="activity">Activity</button><button data-p="health">Health</button><button data-p="about">About</button></nav>
+  <div class="clock" id="clock"><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15" fill="none" stroke="var(--line2)" stroke-width="3"/><circle id="ring" cx="18" cy="18" r="15" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round" transform="rotate(-90 18 18)" pathLength="100" stroke-dasharray="0 100"/></svg><div><b class="num" id="cd"></b><span id="cdl"></span></div></div>
+  <div class="chip"><i class="led" id="dled"></i><div id="dchip"></div></div><div class="chip tg"><i class="led" id="tled"></i><div><b>Telegram</b><span id="tchip"></span></div></div>
+  <button class="btn quiet" id="power"></button></header>
+<main>
+  <div id="banners" aria-live="polite"></div>
+  <p class="boot" id="boot">Connecting to the app…</p>
+  <section hidden data-page="live" class="live"><div class="boards" id="boards"></div>
+    <aside class="panel rail"><div class="head"><h2>Today's alerts</h2><span class="dim small" id="feedn"></span></div><ul class="feed" id="feed"></ul></aside>
+    <div class="day"><div class="tl" id="tl"></div><button class="btn quiet" id="how">How to read this</button></div></section>
+  <section hidden data-page="alerts" class="panel page"><div class="head"><h1>Alerts</h1><span class="dim small" id="an"></span></div>
+    <div class="filters"><label class="f">Day<input type="date" id="fd"></label><label class="f">Index<select id="fi"></select></label><label class="f">Side<select id="fs"><option value="">Both</option><option value="CE">Bullish (calls)</option><option value="PE">Bearish (puts)</option></select></label><label class="f">Conditions met<select id="fc"><option value="1">Any</option><option value="2">2 or more</option><option value="3">All 3</option></select></label></div>
+    <div class="scroll"><table><thead><tr><th>Candle</th><th>Index</th><th>Side</th><th>Conditions met and strikes</th><th>Since the alert</th><th>Telegram</th></tr></thead><tbody id="atab"></tbody></table></div></section>
+  <section hidden data-page="replay" class="panel page"><div class="head"><h1>Replay a past day</h1></div><p class="dim" style="margin-bottom:12px">Shows what would have been sent on that day. Nothing goes to Telegram.</p>
+    <div class="filters"><label class="f">Day<input type="date" id="rd"></label><label class="f">Index<select id="ri"></select></label><button class="btn" id="rgo">Run replay</button></div><div id="rout"><p class="empty">Pick a day and an index, then run the replay.</p></div></section>
+  <section hidden data-page="settings" class="page">
+    <div class="panel"><div class="head"><h2>Indices to watch</h2><span class="dim small" id="load"></span></div><div class="scroll"><table><thead><tr><th>Watch</th><th>Index</th><th>Now</th><th>Nearest expiry</th><th>Strikes each side of ATM</th></tr></thead><tbody id="itab"></tbody></table></div><p class="dim small" style="margin-top:10px">The rule itself is fixed: 17 SMMA, VWAP, Supertrend 10,3 on 3-minute candles.</p><p class="note" id="inote" role="status"></p></div>
+    <div class="two"><div class="panel form"><div class="line"><h2>Dhan</h2><span id="dtag"></span></div><div class="line"><span><span id="dend"></span></span><span class="dim small num" id="dexp"></span></div>
+        <label class="f">New access token<input type="password" id="dtok" autocomplete="off" placeholder="Paste a token from web.dhan.co"></label><label class="line"><span>Renew the token automatically<br><span class="dim small">Turn off if another program uses the same token</span></span><input type="checkbox" class="switch" id="renew"></label><div class="acts"><button class="btn" id="dsave">Save token</button></div><p class="note" id="dnote" role="status"></p></div>
+      <div class="panel form"><div class="line"><h2>Telegram</h2><span id="ttag"></span></div><label class="f">Bot token<input type="password" id="tbot" autocomplete="off"></label><label class="f">Group or channel id<input type="text" id="tchat" autocomplete="off"></label><div class="acts"><button class="btn" id="tsave">Save</button><button class="btn quiet" id="ttest">Send test message</button></div><p class="note" id="tnote" role="status"></p></div></div></section>
+  <section hidden data-page="activity" class="panel page"><div class="head"><h1>Activity</h1><label class="small"><input type="checkbox" id="only"> Problems only</label></div><pre class="log" id="log"></pre></section>
+  <section hidden data-page="health" class="page health"><div class="panel verdict"><i class="led" id="hled"></i><h1 id="hv"></h1><span class="dim small num" id="hat"></span><button class="btn" id="hfix" data-goto="settings">Update token</button><button class="btn quiet" id="hcopy">Copy report</button><button class="btn quiet" id="hcheck">Check everything now</button></div>
+    <div class="tiles num" id="tiles"></div>
+    <div class="hrow"><div class="panel"><div class="head"><h2>Each index</h2><span class="dim small">last closed candle</span></div><div class="scroll"><table class="num"><thead><tr><th>Index</th><th>State</th><th>Candle</th><th>Charts read</th><th>Missing candles</th><th>Alerts today</th></tr></thead><tbody id="hidx"></tbody></table></div></div>
+      <div class="panel"><div class="head"><h2>Dhan API limits</h2><span class="dim small">used of allowed</span></div><div class="lim num" id="hlim"></div></div></div>
+    <div class="hrow three"><div class="panel"><div class="head"><h2>Errors and warnings today</h2><button class="lnk" id="elog">Open the error log</button></div><table class="errs num"><thead><tr><th>Where</th><th>Errors</th><th>Warnings</th><th>Latest</th></tr></thead><tbody id="herr"></tbody></table></div>
+      <div class="panel"><div class="head"><h2>Time per check</h2><span class="dim small num" id="hdur"></span></div><div class="bars" id="hbars"></div></div>
+      <div class="panel"><div class="head"><h2>System</h2></div><dl class="kv num" id="hsys"></dl></div></div></section>
+  <section hidden data-page="about" class="page about">
+    <div class="panel hero"><div><h1>Option Alerts</h1><p class="dim">Watches NIFTY, BANKNIFTY and SENSEX option charts for you, and sends a Telegram message when a strike turns strong.</p><div class="acts"><button class="btn quiet" id="how2">How to read the Live page</button><span class="dim small" style="align-self:center">Made by Akshay Rahatwal · Version <span id="ver">1.0</span>, runs on this computer<br><a href="https://github.com/amrakshay" target="_blank" rel="noopener noreferrer">GitHub</a></span></div></div>
+      <svg viewBox="0 0 460 112" role="img" aria-label="The 17 SMMA line crossing above the VWAP line"><path class="ln" pathLength="100" d="M6 40C120 44 220 66 400 60" stroke="var(--warn)"/><path class="ln" pathLength="100" d="M6 84C120 104 200 92 262 60S360 20 400 16" stroke="var(--accent)"/><g class="hit"><circle cx="262" cy="60" r="13" fill="var(--call)" opacity=".22"/><circle cx="262" cy="60" r="5.5" fill="var(--call)"/><text x="262" y="92" text-anchor="middle" style="fill:var(--call);font-weight:700">Cross: alert</text></g><text x="408" y="20">17 SMMA</text><text x="408" y="64">VWAP</text></svg></div>
+    <div class="facts"><div class="panel"><h2>What it watches</h2><ul><li>The strike nearest the spot price (ATM) and 3 on each side, calls and puts. You can change the 3 in Settings.</li><li>Each option's own 3-minute chart, for the nearest expiry.</li><li>When the spot moves, the strikes move with it.</li></ul></div>
+      <div class="panel"><h2>The three conditions</h2><ul class="cbs"><li><span class="pip">C</span><span><b>Cross:</b> the 17 SMMA crosses above VWAP.</span></li><li><span class="pip">B</span><span><b>Break:</b> one candle starts below both lines and closes above both.</span></li><li><span class="pip">S</span><span><b>Supertrend</b> (10, 3) is positive.</span></li></ul></div>
+      <div class="panel"><h2>When you get an alert</h2><ul><li>When a candle closes with a cross or a break.</li><li>Again if Supertrend turns positive up to 3 candles after a cross.</li><li>A call alert is <b style="color:var(--call)">bullish</b> and a put alert is <b style="color:var(--put)">bearish</b>.</li></ul></div>
+      <div class="panel"><h2>What it never does</h2><ul><li><b>It never places, changes or cancels an order.</b> You decide every trade.</li><li>It never reads your funds or holdings.</li></ul></div>
+      <div class="panel"><h2>Your data</h2><ul><li>Tokens and settings are saved only on this computer.</li><li>The app talks only to Dhan and Telegram.</li><li>Other computers cannot open this page.</li></ul></div>
+      <div class="panel"><h2>Please remember</h2><ul><li>An alert is a chart signal, not advice, and it can be wrong.</li><li>Option buyers can lose the full premium.</li><li>No alerts are sent while the computer sleeps or the app is closed.</li></ul></div></div></section>
+  <section hidden data-page="setup" class="panel setup page"><h1>Set up Option Alerts</h1><div class="steps" id="steps"></div><div id="wiz"></div></section>
+</main>
+<dialog id="dlg"></dialog>
+<div id="moment" popover="manual" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>
